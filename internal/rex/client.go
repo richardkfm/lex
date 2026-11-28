@@ -29,25 +29,38 @@ type Client struct {
 // none runs.
 func Connect() (*Client, error) {
 	conn, err := net.Dial("unix", SocketPath())
-	if err != nil {
-		if err := Spawn(); err != nil {
-			return nil, fmt.Errorf("rex: starting the server: %w", err)
+	if err == nil {
+		return newClient(conn), nil
+	}
+	if err := Spawn(); err != nil {
+		return nil, fmt.Errorf("rex: starting the server: %w", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		time.Sleep(30 * time.Millisecond)
+		conn, err = net.Dial("unix", SocketPath())
+		if err == nil {
+			return newClient(conn), nil
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			time.Sleep(30 * time.Millisecond)
-			conn, err = net.Dial("unix", SocketPath())
-			if err == nil {
-				break
-			}
-			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("rex: connecting to the server: %w", err)
-			}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("rex: connecting to the server: %w", err)
 		}
 	}
+}
+
+// Dial connects to the server that runs, starting none.
+func Dial() (*Client, error) {
+	conn, err := net.Dial("unix", SocketPath())
+	if err != nil {
+		return nil, err
+	}
+	return newClient(conn), nil
+}
+
+func newClient(conn net.Conn) *Client {
 	c := &Client{conn: conn, pending: map[int64]chan Response{}, closed: make(chan struct{})}
 	go c.read()
-	return c, nil
+	return c
 }
 
 // Executable returns the path of the running executable and when it was
@@ -180,6 +193,19 @@ func (c *Client) Layout() (json.RawMessage, error) {
 
 func (c *Client) SetLayout(l json.RawMessage) error {
 	return c.call(Request{Op: "setLayout", Layout: l}, nil)
+}
+
+// Send types data into the pane ref, a session's ID or the start of one;
+// as a paste when paste is set.
+func (c *Client) Send(ref string, data []byte, paste bool) error {
+	return c.call(Request{Op: "send", SID: ref, Data: data, Paste: paste}, nil)
+}
+
+// Capture returns the text the pane ref shows: its last lines, as many as
+// it is high, or lines, or all of them.
+func (c *Client) Capture(ref string, lines int, all bool) (cp Capture, err error) {
+	err = c.call(Request{Op: "capture", SID: ref, Lines: lines, All: all}, &cp)
+	return
 }
 
 func (c *Client) Shutdown() error { return c.call(Request{Op: "shutdown"}, nil) }

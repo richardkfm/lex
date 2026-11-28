@@ -32,6 +32,28 @@ type Request struct {
 	Rows   int             `json:"rows,omitempty"`
 	Create *CreateOptions  `json:"create,omitempty"`
 	Layout json.RawMessage `json:"layout,omitempty"`
+	// Data is what "send" types into the session SID, which "send" and
+	// "capture" take as a session's ID or the start of one.
+	Data []byte `json:"data,omitempty"`
+	// Paste sends Data as a paste, bracketed when the program asked for
+	// that (mode 2004), so that its lines do not submit one by one.
+	Paste bool `json:"paste,omitempty"`
+	// Lines is how many lines "capture" returns, from the end: the
+	// session's height when 0; All returns them all.
+	Lines int  `json:"lines,omitempty"`
+	All   bool `json:"all,omitempty"`
+}
+
+// Capture is the server's answer to "capture": the text a session shows.
+type Capture struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// Alternate tells a full-screen program's screen, which has no
+	// scrollback: what scrolled off it is gone.
+	Alternate bool `json:"alternate"`
+	Exited    bool `json:"exited"`
+	Cols      int  `json:"cols"`
+	Rows      int  `json:"rows"`
 }
 
 // Response answers the Request with the same ID.
@@ -78,6 +100,8 @@ type SessionInfo struct {
 	Attached   int       `json:"attached"`
 	Cols       int       `json:"cols"`
 	Rows       int       `json:"rows"`
+	// Alternate tells that a full-screen program shows its screen.
+	Alternate bool `json:"alternate,omitempty"`
 }
 
 // Hello is the server's answer to "hello".

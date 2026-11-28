@@ -4,6 +4,7 @@ package rex
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -33,6 +34,7 @@ type session struct {
 	vt         *terminal.Terminal
 	vtIn       *io.PipeWriter
 	output     uint64
+	modes      modes
 	bells      atomic.Int64
 	clients    map[*attached]struct{}
 	lastOutput time.Time
@@ -172,7 +174,13 @@ func sessionEnv(id string, extra []string) []string {
 		"TERM_PROGRAM=Lex",
 		"TERM_PROGRAM_VERSION="+AppVersion,
 		"LEX_SESSION="+id,
+		// For "Lex list", "send", "send-key" and "capture" in the session,
+		// to find this server, and Lex itself when it is not on the PATH.
+		"LEX_DIR="+Dir(),
 	)
+	if bin := binPath(); bin != "" {
+		env = append(env, "LEX_BIN="+bin)
+	}
 	if !hasLang {
 		env = append(env, "LANG=en_US.UTF-8")
 	}
@@ -187,6 +195,7 @@ func (s *session) read() {
 			data := append([]byte(nil), buf[:n]...)
 			s.mu.Lock()
 			s.vt.Feed(data)
+			s.modes.feed(data)
 			s.output += uint64(n)
 			s.lastOutput = time.Now()
 			for a := range s.clients {
@@ -314,6 +323,65 @@ func (s *session) resyncScreen() {
 	}
 }
 
+// send types data into the session, as a paste when paste is set: in
+// brackets, when the program asked for them, with what would end the
+// paste early taken out.
+func (s *session) send(data []byte, paste bool) error {
+	s.mu.Lock()
+	exited, bracketed := s.exited, s.modes.paste
+	s.mu.Unlock()
+	if exited {
+		return errors.New("the pane's program has exited")
+	}
+	if paste && bracketed {
+		data = bytes.ReplaceAll(data, []byte(pasteEnd), nil)
+		data = append(append([]byte(pasteStart), data...), pasteEnd...)
+	}
+	s.input(data)
+	return nil
+}
+
+const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+// capture returns the text the session shows: its last lines, as many as
+// the session is high, or n, or all of them, scrollback included. A long
+// line a program printed is one line, however many rows it wraps to.
+func (s *session) capture(n int, all bool) Capture {
+	s.mu.Lock()
+	c := Capture{ID: s.id, Alternate: s.modes.alt, Exited: s.exited, Cols: s.cols, Rows: s.rows}
+	text := ""
+	if !s.exited {
+		text = s.vt.Text()
+	}
+	s.mu.Unlock()
+	if c.Exited {
+		c.Alternate = false
+	}
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if !all {
+		if n <= 0 {
+			n = c.Rows
+		}
+		if n < len(lines) {
+			lines = lines[len(lines)-n:]
+		}
+	}
+	if len(lines) > 0 {
+		c.Text = strings.Join(lines, "\n") + "\n"
+	}
+	return c
+}
+
+// binPath is the executable a session's commands run Lex with: the
+// AppImage, when one runs the server.
+var binPath = sync.OnceValue(func() string {
+	exe, _ := Executable()
+	return exe
+})
+
 // kill hangs up the session and waits a little for it to end.
 func (s *session) kill() {
 	s.mu.Lock()
@@ -337,6 +405,7 @@ func (s *session) info() SessionInfo {
 		Title: s.vt.Title(), LastOutput: s.lastOutput, LastInput: s.lastInput,
 		Output: s.output, Bells: int(s.bells.Load()), Exited: s.exited, ExitCode: s.code,
 		Attached: len(s.clients), Cols: s.cols, Rows: s.rows,
+		Alternate: s.modes.alt && !s.exited,
 	}
 	s.mu.Unlock()
 	in.PID = s.p.pid()
