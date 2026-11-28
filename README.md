@@ -124,18 +124,26 @@ command finds Lex where it is not on the `PATH`. The commands talk to
 the session server, so they work while the window is closed too.
 
 ```sh
-Lex list                          # the panes: ID, tab, program, state, directory
-Lex send 0f62 "npm test" --enter  # type into the pane whose ID starts with 0f62, then Enter
-Lex send 0f62 --paste < plan.md   # paste text from stdin, as one message
-Lex send-key 0f62 C-c             # press keys: Enter, Esc, Tab, Up, PageDown, F5, C-c, M-x…
-Lex capture 0f62                  # its last lines, as many as the pane is high
-Lex capture 0f62 --lines 200      # or the last 200, or --all with the scrollback
-Lex capture . --json              # this pane, with whether a full-screen program shows
+Lex list                           # the panes: ID, tab, where, program, state, directory
+Lex send right "npm test" --enter  # type into the pane right of this one, then Enter
+Lex send codex --paste < plan.md   # paste text from stdin into the pane running Codex
+Lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, F5, C-c, M-x…
+Lex capture right                  # its last lines, as many as the pane is high
+Lex capture codex --lines 200      # or the last 200, or --all with the scrollback
+Lex capture . --json               # this pane, with whether a full-screen program shows
 ```
 
-A pane is its ID, the start of one that no other pane's starts with, or
-`.` for the pane the command runs in. `list` marks the pane it runs in
-with `*`, and tells `fullscreen` for a program that shows the alternate
+A command names a pane in one of these ways:
+
+| | |
+|---|---|
+| `.` | the pane the command runs in |
+| `left`, `right`, `up`, `down` | the pane next to it that way, in its tab: of those beyond its edge, the one sharing most of it |
+| `codex`, `claude`, `"Claude Code"`, `git-changes`… | the pane running that program now, by its process or as its header names it, in any case; when more do, the nearest one: another than this one, in this tab, then in the tabs next to it (from outside Lex, from the tab that shows) |
+| `0f6273a5b840`, `0f62` | a pane's ID, or the start of one no other pane's starts with |
+
+`list` tells where each pane is from the one it runs in (`here`, `left`,
+`right`…), and `fullscreen` for a program that shows the alternate
 screen, as Codex, vim or htop do: their screen has no scrollback, so that
 `capture` reads only what they show now. A long line is one line in
 `capture`, however many rows it wraps to. `send --paste` sends text in
@@ -148,8 +156,8 @@ So one agent can hand another work, as in this loop: Claude Code plans in
 the left pane, and has Codex review the plan in the right one.
 
 ```sh
-"$LEX_BIN" send 0f62 --paste --enter "Review plan.md. Write your findings to review.md, and SHIP or HOLD to status.md."
-"$LEX_BIN" capture 0f62 --lines 20   # how far it got
+"$LEX_BIN" send codex --paste --enter "Review plan.md. Write your findings to review.md, and SHIP or HOLD to status.md."
+"$LEX_BIN" capture codex --lines 20   # how far it got
 cat review.md status.md              # the whole review, which outlives the screen
 ```
 
@@ -339,7 +347,7 @@ of the run ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 | | |
 |---|---|
 | `main.go` | the app, its window, and `-server` |
-| `cli.go` | the command line of addressable panes: `list`, `send`, `send-key`, `capture` |
+| `cli.go`, `panes.go` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names |
 | `state.go` | tabs, the tree of splits, panes, saving and restoring the layout |
 | `view.go`, `tabs.go`, `host.go`, `commands.go`, `settingsview.go` | the interface: title bar, tabs, panes, host popover, menus, palette and settings panel |
 | `motion.go` | how panes and tabs move, when the settings animate them |

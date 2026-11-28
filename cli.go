@@ -10,8 +10,9 @@ package main
 //	Lex send-key <pane> <key>…
 //	Lex capture <pane> [--lines N | --all] [--json]
 //
-// A pane is its ID as list shows it, or the start of one, or "." for the
-// pane the command runs in (LEX_SESSION).
+// A pane is named by its ID as list shows it, or the start of one; by "."
+// for the pane the command runs in (LEX_SESSION), or left, right, up and
+// down for the one next to it; or by the program it runs (panes.go).
 
 import (
 	"encoding/json"
@@ -41,7 +42,13 @@ const cliUsage = `Usage:
   Lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
   Lex capture <pane> [--lines N | --all] [--json] the text a pane shows
 
-<pane> is an ID from "Lex list", or the start of one, or "." for this pane.
+<pane> is one of:
+  .                         this pane
+  left, right, up, down     the pane next to this one that way
+  codex, claude, "Git Changes"…
+                            the pane running that program, as list shows it;
+                            the nearest one to this pane when more do
+  0f6273a5b840, 0f62        an ID from list, or the start of one
 send --enter presses Enter after the text; --paste sends it as a paste, so
 that a program as Claude Code or Codex takes its lines as one message.
 capture prints the pane's last lines, as many as it is high, or N, or all
@@ -117,15 +124,33 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// paneRef returns the pane a command names: "." is the one it runs in.
-func paneRef(ref string) (string, error) {
-	if ref != "." {
-		return ref, nil
+// paneRef returns the ID of the session of the pane a command names, from
+// the pane it runs in (resolvePane).
+func paneRef(c *rex.Client, ref string) (string, error) {
+	sessions, err := c.List()
+	if err != nil {
+		return "", err
 	}
-	if id := os.Getenv("LEX_SESSION"); id != "" {
-		return id, nil
+	return resolvePane(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c))
+}
+
+// loadLayout returns the panes of the layout the app keeps in the server.
+func loadLayout(c *rex.Client) *paneLayout {
+	b, _ := c.Layout()
+	return parseLayout(b)
+}
+
+// programLabel is how list names a pane's program: as its header does,
+// and by its process too when that differs.
+func programLabel(s rex.SessionInfo) string {
+	name := programOf(s.Program).Name
+	if name == "" {
+		return s.Program
 	}
-	return "", errors.New(`"." names the pane a command runs in, and this is not one of Lex's`)
+	if normalName(name) == normalName(s.Program) {
+		return name
+	}
+	return name + " (" + s.Program + ")"
 }
 
 func cliList(c *rex.Client, args []string, out io.Writer) error {
@@ -140,45 +165,50 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	tabs := paneTabs(c)
+	pl := loadLayout(c)
 	self := os.Getenv("LEX_SESSION")
 	if flags["json"] != "" {
 		type pane struct {
 			rex.SessionInfo
-			Tab  int  `json:"tab,omitempty"`
-			Self bool `json:"self,omitempty"`
+			Name  string `json:"name"`
+			Tab   int    `json:"tab,omitempty"`
+			Where string `json:"where,omitempty"`
+			Self  bool   `json:"self,omitempty"`
 		}
 		panes := make([]pane, len(sessions))
 		for i, s := range sessions {
-			panes[i] = pane{SessionInfo: s, Tab: tabs[s.ID].index, Self: s.ID == self}
+			panes[i] = pane{SessionInfo: s, Name: programOf(s.Program).Name, Tab: pl.panes[s.ID].tab,
+				Where: pl.where(self, s.ID), Self: s.ID == self}
 		}
 		e := json.NewEncoder(out)
 		e.SetIndent("", "  ")
 		return e.Encode(panes)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "PANE\tTAB\tPROGRAM\tSTATE\tDIR")
+	header := "PANE\tTAB\tPROGRAM\tSTATE\tDIR"
+	if self != "" {
+		header = "PANE\tTAB\tWHERE\tPROGRAM\tSTATE\tDIR"
+	}
+	fmt.Fprintln(w, header)
 	for _, s := range sessions {
-		id := s.ID
-		if id == self {
-			id += " *"
-		}
 		tab := "-"
-		if t, ok := tabs[s.ID]; ok {
-			tab = strconv.Itoa(t.index)
-			if t.name != "" {
-				tab += " " + t.name
+		if p, ok := pl.panes[s.ID]; ok {
+			tab = strconv.Itoa(p.tab)
+			if name := pl.names[p.tab]; name != "" {
+				tab += " " + name
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", id, tab, s.Program, paneState(s), tildePath(s.Dir))
+		fmt.Fprintf(w, "%s\t%s\t", s.ID, tab)
+		if self != "" {
+			where := pl.where(self, s.ID)
+			if where == "" {
+				where = "-"
+			}
+			fmt.Fprintf(w, "%s\t", where)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", programLabel(s), paneState(s), tildePath(s.Dir))
 	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	if self != "" {
-		fmt.Fprintln(out, "\n* this pane")
-	}
-	return nil
+	return w.Flush()
 }
 
 // paneState describes what a pane's program does, for list.
@@ -198,40 +228,6 @@ func paneState(s rex.SessionInfo) string {
 	return strings.Join(st, ",")
 }
 
-type paneTab struct {
-	index int // from 1
-	name  string
-}
-
-// paneTabs returns the tab of each pane, by its session's ID, as the
-// layout the app keeps in the server has them.
-func paneTabs(c *rex.Client) map[string]paneTab {
-	tabs := map[string]paneTab{}
-	b, err := c.Layout()
-	if err != nil || len(b) == 0 {
-		return tabs
-	}
-	var l savedLayout
-	if json.Unmarshal(b, &l) != nil {
-		return tabs
-	}
-	var walk func(n *savedNode, t paneTab)
-	walk = func(n *savedNode, t paneTab) {
-		if n == nil {
-			return
-		}
-		if n.SID != "" {
-			tabs[n.SID] = t
-		}
-		walk(n.A, t)
-		walk(n.B, t)
-	}
-	for i, t := range l.Tabs {
-		walk(t.Root, paneTab{index: i + 1, name: t.Name})
-	}
-	return tabs
-}
-
 func cliSend(c *rex.Client, args []string, out io.Writer) error {
 	flags, rest, err := cliArgs(args, []string{"enter", "paste"}, nil)
 	if err != nil {
@@ -240,7 +236,7 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 	if len(rest) == 0 {
 		return errors.New("which pane? (Lex send <pane> [text…])")
 	}
-	ref, err := paneRef(rest[0])
+	ref, err := paneRef(c, rest[0])
 	if err != nil {
 		return err
 	}
@@ -278,7 +274,7 @@ func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
 	if len(rest) < 2 {
 		return errors.New("which pane and keys? (Lex send-key <pane> <key>…)")
 	}
-	ref, err := paneRef(rest[0])
+	ref, err := paneRef(c, rest[0])
 	if err != nil {
 		return err
 	}
@@ -301,7 +297,7 @@ func cliCapture(c *rex.Client, args []string, out io.Writer) error {
 	if len(rest) != 1 {
 		return errors.New("which pane? (Lex capture <pane>)")
 	}
-	ref, err := paneRef(rest[0])
+	ref, err := paneRef(c, rest[0])
 	if err != nil {
 		return err
 	}
