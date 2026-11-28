@@ -117,6 +117,13 @@ Linux.
 
 ## Addressable panes
 
+[![A Claude Code session files a sub-issue in Linear and hands it to the Claude Code session in the pane below right with Lex send, which takes it up, beside an Oscilloscope animation](docs/demo.jpg)](docs/demo.mp4)
+
+*In the [video](docs/demo.mp4) (25 s), a Claude Code session files a
+sub-issue in Linear, then hands it with `Lex send claude --paste --enter`
+to the Claude Code session in the pane below right, which takes it up.
+Lex, its panes and `Lex send` are real; the two sessions are staged.*
+
 Every pane has an ID, and Lex's command line addresses panes by it. The
 shell of every pane knows its own ID as `LEX_SESSION`, the session
 server's directory as `LEX_DIR`, and Lex itself as `LEX_BIN`, so that a
