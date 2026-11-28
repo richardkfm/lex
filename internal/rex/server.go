@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -218,6 +219,32 @@ func (s *Server) session(id string) (*session, error) {
 	return nil, fmt.Errorf("no session %q", id)
 }
 
+// find returns the session a command addresses: by its ID, or by the
+// start of one, when no other's starts so.
+func (s *Server) find(ref string) (*session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ref == "" {
+		return nil, errors.New("no pane given")
+	}
+	if ss := s.sessions[ref]; ss != nil {
+		return ss, nil
+	}
+	var found *session
+	for _, id := range s.order {
+		if strings.HasPrefix(id, ref) {
+			if found != nil {
+				return nil, fmt.Errorf("more than one pane's ID starts with %q", ref)
+			}
+			found = s.sessions[id]
+		}
+	}
+	if found == nil {
+		return nil, fmt.Errorf("no pane %q", ref)
+	}
+	return found, nil
+}
+
 func (s *Server) do(req Request) (any, error) {
 	switch req.Op {
 	case "hello":
@@ -296,6 +323,18 @@ func (s *Server) do(req Request) (any, error) {
 			os.Rename(tmp, path)
 		}
 		return nil, nil
+	case "send":
+		ss, err := s.find(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		return nil, ss.send(req.Data, req.Paste)
+	case "capture":
+		ss, err := s.find(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		return ss.capture(req.Lines, req.All), nil
 	case "shutdown":
 		go func() {
 			time.Sleep(50 * time.Millisecond)

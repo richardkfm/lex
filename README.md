@@ -111,6 +111,60 @@ Linux.
   Oh My Posh prompt), and General
   (the notification of a long command finishing in the background). They show in every
   pane at once and are kept in `settings.json`, in the data directory.
+- **Addressable panes**, as Rex has them: a command in one pane, or a
+  script or an agent such as Claude Code, lists the panes, types into
+  one, presses keys in it and reads what it shows (see below).
+
+## Addressable panes
+
+Every pane has an ID, and Lex's command line addresses panes by it. The
+shell of every pane knows its own ID as `LEX_SESSION`, the session
+server's directory as `LEX_DIR`, and Lex itself as `LEX_BIN`, so that a
+command finds Lex where it is not on the `PATH`. The commands talk to
+the session server, so they work while the window is closed too.
+
+```sh
+Lex list                           # the panes: ID, tab, where, program, state, directory
+Lex send right "npm test" --enter  # type into the pane right of this one, then Enter
+Lex send codex --paste < plan.md   # paste text from stdin into the pane running Codex
+Lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, F5, C-c, M-x…
+Lex capture right                  # its last lines, as many as the pane is high
+Lex capture codex --lines 200      # or the last 200, or --all with the scrollback
+Lex capture . --json               # this pane, with whether a full-screen program shows
+```
+
+A command names a pane in one of these ways:
+
+| | |
+|---|---|
+| `.` | the pane the command runs in |
+| `left`, `right`, `up`, `down` | the pane next to it that way, in its tab: of those beyond its edge, the one sharing most of it |
+| `codex`, `claude`, `"Claude Code"`, `git-changes`… | the pane running that program now, by its process or as its header names it, in any case; when more do, the nearest one: another than this one, in this tab, then in the tabs next to it (from outside Lex, from the tab that shows) |
+| `0f6273a5b840`, `0f62` | a pane's ID, or the start of one no other pane's starts with |
+
+`list` tells where each pane is from the one it runs in (`here`, `left`,
+`right`…), and `fullscreen` for a program that shows the alternate
+screen, as Codex, vim or htop do: their screen has no scrollback, so that
+`capture` reads only what they show now. A long line is one line in
+`capture`, however many rows it wraps to. `send --paste` sends text in
+the brackets of a paste when the program asked for them, so that Claude
+Code or Codex take a prompt of several lines as one message, and
+`--enter` presses Enter a moment after the text, as a key of its own.
+`list --json` and `capture --json` give everything as JSON, for scripts.
+
+So one agent can hand another work, as in this loop: Claude Code plans in
+the left pane, and has Codex review the plan in the right one.
+
+```sh
+"$LEX_BIN" send codex --paste --enter "Review plan.md. Write your findings to review.md, and SHIP or HOLD to status.md."
+"$LEX_BIN" capture codex --lines 20   # how far it got
+cat review.md status.md              # the whole review, which outlives the screen
+```
+
+On Windows Lex is a program of the GUI subsystem, which starts without a
+console: the commands attach to the console they run in to print, and
+scripts and agents, which read their output from a pipe, get it as on
+Linux.
 
 ## Install
 
@@ -293,13 +347,14 @@ of the run ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 | | |
 |---|---|
 | `main.go` | the app, its window, and `-server` |
+| `cli.go`, `panes.go` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names |
 | `state.go` | tabs, the tree of splits, panes, saving and restoring the layout |
 | `view.go`, `tabs.go`, `host.go`, `commands.go`, `settingsview.go` | the interface: title bar, tabs, panes, host popover, menus, palette and settings panel |
 | `motion.go` | how panes and tabs move, when the settings animate them |
 | `animations.go`, `animscenes.go`, `animcolors.go` | animation panes: the grid they are drawn on, the scenes, and their theme colors |
 | `programs.go` | how programs show: names and glyphs |
 | `style.go`, `settings.go` | colors, fonts, terminal themes; the settings and how they apply |
-| `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
+| `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, the modes and keys of addressable panes (`modes.go`, `keys.go`), and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
 
 Not replicated: Rex's connections to servers on other machines. Lex's
 server listens on a local socket only.

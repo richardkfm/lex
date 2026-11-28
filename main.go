@@ -6,6 +6,7 @@
 //
 //	go tool mygo dev    the app, rebuilt as the code changes
 //	go run . -server    the session server alone, in the foreground
+//	go run . list       the panes; send, send-key and capture address them (cli.go)
 package main
 
 import (
@@ -33,6 +34,10 @@ func main() {
 			log.Fatal(err)
 		}
 		return
+	}
+	// list, send, send-key and capture address panes (cli.go).
+	if len(os.Args) > 1 && cliCommands[os.Args[1]] != nil {
+		os.Exit(runCLI(os.Args[1], os.Args[2:]))
 	}
 	// The state of the sessions lives in the app's data directory, which
 	// the server it starts takes from LEX_DIR: "Lex", or "Lex Dev" under
