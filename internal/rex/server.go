@@ -73,6 +73,9 @@ func Serve() error {
 		s.layout = b
 	}
 	s.exe, s.exeTime = Executable()
+	if err := writeShim(shimDir(), binPath()); err != nil {
+		log.Printf("rex: the lex command: %v", err)
+	}
 	go func() {
 		s.host = hostInfo()
 		close(s.hostDone)

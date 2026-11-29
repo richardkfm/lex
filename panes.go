@@ -209,7 +209,7 @@ func resolvePane(ref, self string, sessions []rex.SessionInfo, pl *paneLayout) (
 	case 1:
 		return found[0], nil
 	case 0:
-		return "", fmt.Errorf("no pane %q: name one by its ID, ., left, right, up, down, or the program it runs, as Lex list shows them", ref)
+		return "", fmt.Errorf("no pane %q: name one by its ID, ., left, right, up, down, or the program it runs, as lex list shows them", ref)
 	}
 	return "", fmt.Errorf("more than one pane's ID starts with %q", ref)
 }

@@ -72,6 +72,10 @@ func TestAddressing(t *testing.T) {
 		t.Errorf("screen %q", cp.Text)
 	}
 
+	// The shell finds Lex's command line as "lex", first on its PATH.
+	c.Send(ref, []byte("command -v lex\r"), false)
+	waitFor(filepath.Join(dir, "bin", "lex"))
+
 	// A full-screen program's screen, and a paste in brackets for a
 	// program that asked for them.
 	c.Send(ref, []byte("printf '\\033[?1049h\\033[?2004h'; cat -v\r"), false)

@@ -1,26 +1,32 @@
 # Addressable panes
 
-[![A Claude Code session files a sub-issue in Linear and hands it to the Claude Code session in the pane below right with Lex send, which takes it up, beside an Oscilloscope animation](demo.jpg)](demo.mp4)
+[![A Claude Code session files a sub-issue in Linear and hands it to the Claude Code session in the pane below right with lex send, which takes it up, beside an Oscilloscope animation](demo.jpg)](demo.mp4)
 
 *In the [video](demo.mp4) (25 s), a Claude Code session files a
-sub-issue in Linear, then hands it with `Lex send claude --paste --enter`
+sub-issue in Linear, then hands it with `lex send claude --paste --enter`
 to the Claude Code session in the pane below right, which takes it up.
-Lex, its panes and `Lex send` are real; the two sessions are staged.*
+Lex, its panes and `lex send` are real; the two sessions are staged.*
 
-Every pane has an ID, and Lex's command line addresses panes by it. The
-shell of every pane knows its own ID as `LEX_SESSION`, the session
-server's directory as `LEX_DIR`, and Lex itself as `LEX_BIN`, so that a
-command finds Lex where it is not on the `PATH`. The commands talk to
-the session server, so they work while the window is closed too.
+Every pane has an ID, and Lex's command line addresses panes by it. In
+the shell of every pane, Lex's command line is `lex`, first on the
+`PATH`: a script in the data directory's `bin`, which the session server
+writes as it starts (`lex.cmd` on Windows). Outside Lex's panes there is
+no `lex` command (on Linux, `/usr/bin/lex` stays flex's): run Lex's
+executable with the same arguments. The shell of every pane also knows
+its own ID as `LEX_SESSION`, the session server's directory as
+`LEX_DIR`, and Lex's executable as `LEX_BIN`. The commands talk to the
+session server, so they work while the window is closed too, and a
+session server of an older Lex gives panes no `lex`: run **Quit and End
+All Sessions** once after upgrading.
 
 ```sh
-Lex list                           # the panes: ID, tab, where, program, state, directory
-Lex send right "npm test" --enter  # type into the pane right of this one, then Enter
-Lex send codex --paste < plan.md   # paste text from stdin into the pane running Codex
-Lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, F5, C-c, M-x…
-Lex capture right                  # its last lines, as many as the pane is high
-Lex capture codex --lines 200      # or the last 200, or --all with the scrollback
-Lex capture . --json               # this pane, with whether a full-screen program shows
+lex list                           # the panes: ID, tab, where, program, state, directory
+lex send right "npm test" --enter  # type into the pane right of this one, then Enter
+lex send codex --paste < plan.md   # paste text from stdin into the pane running Codex
+lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, F5, C-c, M-x…
+lex capture right                  # its last lines, as many as the pane is high
+lex capture codex --lines 200      # or the last 200, or --all with the scrollback
+lex capture . --json               # this pane, with whether a full-screen program shows
 ```
 
 A command names a pane in one of these ways:

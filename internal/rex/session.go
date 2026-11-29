@@ -174,8 +174,9 @@ func sessionEnv(id string, extra []string) []string {
 		"TERM_PROGRAM=Lex",
 		"TERM_PROGRAM_VERSION="+AppVersion,
 		"LEX_SESSION="+id,
-		// For "Lex list", "send", "send-key" and "capture" in the session,
-		// to find this server, and Lex itself when it is not on the PATH.
+		// For "lex list", "send", "send-key" and "capture" in the session,
+		// to find this server, and Lex itself (shim.go puts "lex" on the
+		// PATH, and LEX_BIN is the executable it runs).
 		"LEX_DIR="+Dir(),
 	)
 	if bin := binPath(); bin != "" {
@@ -184,7 +185,7 @@ func sessionEnv(id string, extra []string) []string {
 	if !hasLang {
 		env = append(env, "LANG=en_US.UTF-8")
 	}
-	return append(env, extra...)
+	return withShimPath(append(env, extra...), shimDir())
 }
 
 func (s *session) read() {

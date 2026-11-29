@@ -7,11 +7,11 @@ Go with [MyGo](https://mygo.egoist.dev)'s native UI and its terminal plugin
 (Ghostty's libghostty-vt). No webview, no cgo: one ~18 MB app, for Windows and
 Linux, and macOS in an experimental build.
 
-[![A Claude Code session files a sub-issue in Linear and hands it with Lex send to the Claude Code session in the pane below right, which takes it up, beside an Oscilloscope animation](docs/demo.gif)](docs/demo.mp4)
+[![A Claude Code session files a sub-issue in Linear and hands it with lex send to the Claude Code session in the pane below right, which takes it up, beside an Oscilloscope animation](docs/demo.gif)](docs/demo.mp4)
 
 *A Claude Code session files a sub-issue in Linear and hands it with
-`Lex send` to the Claude Code session below right ([video](docs/demo.mp4)).
-Lex and `Lex send` are real; the two sessions are staged.*
+`lex send` to the Claude Code session below right ([video](docs/demo.mp4)).
+Lex and `lex send` are real; the two sessions are staged.*
 
 ## What it does
 
@@ -23,7 +23,7 @@ Lex and `Lex send` are real; the two sessions are staged.*
 - **Program activity**: headers and tabs name what runs in each pane, dots
   mark output, finished commands and bells, and a long command finishing
   in the background posts a notification.
-- **Addressable panes**: `Lex list`, `send`, `send-key` and `capture` let
+- **Addressable panes**: `lex list`, `send`, `send-key` and `capture` let
   a script or an agent drive a pane, named by its ID, by where it is
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…).
 - **Command palette** (Ctrl+Shift+P) for every command and every pane.
@@ -32,12 +32,13 @@ Lex and `Lex send` are real; the two sessions are staged.*
   ssh, root, containers and AI agents, and any monospaced font.
 
 All of it in detail: [Features](docs/features.md) ·
-[Addressable panes](docs/addressable-panes.md).
+[Addressable panes](docs/addressable-panes.md). In Lex's panes, `lex` is on
+the `PATH`:
 
 ```sh
-Lex list                           # the panes: ID, tab, where, program, state
-Lex send right "npm test" --enter  # type into the pane right of this one
-Lex capture codex --lines 50       # read the last 50 lines of the pane running Codex
+lex list                           # the panes: ID, tab, where, program, state
+lex send right "npm test" --enter  # type into the pane right of this one
+lex capture codex --lines 50       # read the last 50 lines of the pane running Codex
 ```
 
 ## Install
