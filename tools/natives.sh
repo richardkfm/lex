@@ -10,16 +10,18 @@
 # it before the tests and the build: they download a missing library with
 # a few seconds of retries, and GitHub's release downloads answer 504 for
 # minutes at times. This tries for up to five minutes a file. Needs go,
-# jq, curl and sha256sum, or shasum on macOS.
+# jq, curl and shasum or sha256sum.
 set -eu
 
-# sha256 checks the file $2 against the SHA-256 $1.
+# sha256 checks the file $2 against the SHA-256 $1. It compares the
+# digest itself, as macOS's sha256sum is BSD's, without GNU's --status.
 sha256() {
-	if command -v sha256sum > /dev/null 2>&1; then
-		echo "$1  $2" | sha256sum -c --status
+	if command -v shasum > /dev/null 2>&1; then
+		sum=$(shasum -a 256 "$2")
 	else
-		echo "$1  $2" | shasum -a 256 -c --status
+		sum=$(sha256sum "$2")
 	fi
+	[ "${sum%% *}" = "$1" ]
 }
 
 if [ $# -eq 0 ]; then
