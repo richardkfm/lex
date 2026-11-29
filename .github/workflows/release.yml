@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag vX.Y.Z, or create one with a release on GitHub: Lex is tested,
-# built for Windows and Linux at the tag's version, and its packages are
+# built for Windows, Linux and macOS at the tag's version, and its packages are
 # uploaded to the tag's release. When the tag has no release yet, a draft
 # one is made for you to review and publish.
 

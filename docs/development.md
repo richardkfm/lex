@@ -13,7 +13,10 @@ sh tools/natives.sh linux-amd64 windows-amd64  # fetch the terminal library ahea
 ```
 
 `go tool mygo build -platform windows/amd64,linux/amd64` builds the Windows
-installer and the Linux packages on any machine, without cgo.
+installer and the Linux packages on any machine, without cgo, and
+`-platform darwin/arm64` builds `Lex.app` too, but its disk image (`.dmg`)
+only on macOS, with `hdiutil`. `sh tools/natives.sh darwin-arm64` fetches
+its terminal library.
 `tools/appimage.sh` then packs `build/linux-amd64` as an AppImage on an
 x86-64 Linux machine, with appimagetool and the AppImage runtime at the
 versions and checksums it pins, and its `.zsync` when `zsyncmake` is
@@ -69,9 +72,12 @@ git push origin v0.2.0
 ```
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that
-the tag is a version (`vX.Y.Z`), tests Lex on Linux and Windows, builds the
-Windows installer, the Linux packages and the AppImage on Ubuntu at the
-tag's version, and uploads them with `SHA256SUMS` to the tag's release. When the tag has no
+the tag is a version (`vX.Y.Z`), tests Lex on Linux, Windows and macOS, builds the
+Windows installer, the Linux packages and the AppImage on Ubuntu, and the
+macOS disk image on a macOS runner (Apple Silicon, signed ad hoc), at the
+tag's version, and uploads them with `SHA256SUMS` to the tag's release.
+macOS is experimental: when its tests or build fail, the release goes out
+without the disk image, with a warning in the run. When the tag has no
 release yet, it makes a draft: review it and publish it. Builds without a
 tag, such as pull requests and local builds, take `version` from
 `mygo.json`, so bump it now and then to keep it near the releases. The same

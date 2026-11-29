@@ -10,8 +10,19 @@
 # it before the tests and the build: they download a missing library with
 # a few seconds of retries, and GitHub's release downloads answer 504 for
 # minutes at times. This tries for up to five minutes a file. Needs go,
-# jq, curl and sha256sum.
+# jq, curl and shasum or sha256sum.
 set -eu
+
+# sha256 checks the file $2 against the SHA-256 $1. It compares the
+# digest itself, as macOS's sha256sum is BSD's, without GNU's --status.
+sha256() {
+	if command -v shasum > /dev/null 2>&1; then
+		sum=$(shasum -a 256 "$2")
+	else
+		sum=$(sha256sum "$2")
+	fi
+	[ "${sum%% *}" = "$1" ]
+}
 
 if [ $# -eq 0 ]; then
 	echo "usage: sh tools/natives.sh <os>-<arch>..." >&2
@@ -32,13 +43,13 @@ fi
 fetch() {
 	sha=$1 name=$2 url=$3
 	path="$cache/$sha/$name"
-	if [ -f "$path" ] && echo "$sha  $path" | sha256sum -c --status; then
+	if [ -f "$path" ] && sha256 "$sha" "$path"; then
 		echo "natives: have $name ($sha)"
 		return
 	fi
 	mkdir -p "$cache/$sha"
 	curl -fsSL --retry 10 --retry-all-errors --retry-delay 15 --retry-max-time 300 -o "$path.part" "$url"
-	if ! echo "$sha  $path.part" | sha256sum -c --status; then
+	if ! sha256 "$sha" "$path.part"; then
 		rm -f "$path.part"
 		echo "natives: $url is not $sha" >&2
 		exit 1

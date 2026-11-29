@@ -1,7 +1,7 @@
 # Install
 
 Every release has a Windows installer, and Linux packages and an AppImage,
-for x86-64 (amd64). Download them from the release page, or with the
+for x86-64 (amd64), and a disk image for Apple Silicon Macs (arm64). Download them from the release page, or with the
 [GitHub CLI](https://cli.github.com):
 
 ```sh
@@ -62,3 +62,21 @@ put a `lex.desktop` there. The session server runs from the AppImage too, so kee
 file in one place: replacing it with a new version, or running another
 copy, ends the sessions of the one before, as installing a new version
 does. `SHA256SUMS` lists the checksums of the files.
+
+## macOS
+
+Experimental: built and tested by CI on Apple Silicon, but not yet tried
+on a Mac by hand, so tell us in an issue what doesn't work. macOS 13 or
+later, on Apple Silicon (M1 and later); there is no build for Intel Macs.
+
+Open `Lex-<version>-macos-arm64.dmg` and drag Lex to Applications. Lex is
+signed ad hoc, not with an Apple Developer ID, and isn't notarized, so the
+first time you open it macOS says it can't check it for malware and
+refuses. Open **System Settings ▸ Privacy & Security**, choose *Open Anyway*
+under the message about Lex, and confirm. From then on it opens as any
+app. A new version asks once again.
+
+Before you install a new version, run **Quit and End All Sessions** from
+the command palette (⇧⌘P): the session server runs from the app you
+replace. Lex keeps its settings and sessions in
+`~/Library/Application Support/Lex`.

@@ -1,9 +1,11 @@
 name: CI
 
-# Tests Lex on Linux and Windows, and builds the Windows installer, the
-# Linux packages and the AppImage. The release workflow calls it with
-# release: true, which builds them at the tag's version and uploads them
-# to the tag's release.
+# Tests Lex on Linux, Windows and macOS, and builds the Windows installer,
+# the Linux packages, the AppImage and the macOS disk image. The release
+# workflow calls it with release: true, which builds them at the tag's
+# version and uploads them to the tag's release. macOS is experimental:
+# its tests and build run on their own, and a release goes out without
+# the disk image when they fail.
 
 on:
   push:
@@ -43,6 +45,27 @@ jobs:
       - name: Download the native libraries
         if: runner.os == 'Linux'
         run: sh tools/natives.sh linux-amd64 windows-amd64
+      - run: go vet ./...
+      - run: go test ./...
+
+  # On its own, so that a failure on macOS, which is experimental, holds up
+  # neither the Windows and Linux builds nor their release.
+  test-macos:
+    name: Test (macos-latest)
+    runs-on: macos-latest # Apple Silicon
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The native libraries, as on Linux.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/mygo/natives
+          key: mygo-natives-macos-${{ hashFiles('go.sum') }}
+          restore-keys: mygo-natives-macos-
+      - name: Download the native libraries
+        run: sh tools/natives.sh darwin-arm64
       - run: go vet ./...
       - run: go test ./...
 
@@ -90,15 +113,81 @@ jobs:
              build/linux-amd64/install.sh \
              "build/linux-amd64/Lex-$version-x86_64.AppImage" \
              "build/linux-amd64/Lex-$version-x86_64.AppImage.zsync" dist/
-          (cd dist && sha256sum * > SHA256SUMS)
-          cat dist/SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
           name: lex-packages
           path: dist/
           if-no-files-found: error
-      - name: Upload to the draft release
+
+  build-macos:
+    name: Build macOS (arm64)
+    needs: test-macos
+    runs-on: macos-latest # Apple Silicon, and hdiutil for the disk image
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/mygo/natives
+          key: mygo-natives-macos-${{ hashFiles('go.sum') }}
+          restore-keys: mygo-natives-macos-
+      - name: Download the native libraries
+        run: sh tools/natives.sh darwin-arm64
+      - name: Take the version from the tag
         if: inputs.release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq --arg v "$version" '.version = $v' mygo.json > mygo.json.new
+          mv mygo.json.new mygo.json
+      # Signed ad hoc, mygo's default without macos.signingIdentity: not
+      # notarized, so macOS asks before opening it the first time.
+      - name: Build
+        run: go tool mygo build -platform darwin/arm64
+      - name: Collect the disk image
+        run: |
+          version="$(jq -r .version mygo.json)"
+          set -- build/darwin-arm64/*.dmg
+          if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::Expected one disk image in build/darwin-arm64, found: $*"
+            exit 1
+          fi
+          mkdir dist
+          cp "$1" "dist/Lex-$version-macos-arm64.dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lex-macos
+          path: dist/
+          if-no-files-found: error
+
+  # Collects the packages of both builds, writes their checksums and
+  # uploads them to the tag's release. It waits for macOS, and goes on
+  # without it when its tests or build failed.
+  release:
+    name: Upload to the release
+    needs: [build, build-macos]
+    if: always() && inputs.release && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: lex-packages
+          path: dist/
+      - uses: actions/download-artifact@v8
+        if: needs.build-macos.result == 'success'
+        with:
+          name: lex-macos
+          path: dist/
+      - name: Without macOS
+        if: needs.build-macos.result != 'success'
+        run: echo "::warning::The macOS tests or build failed, so this release has no disk image for macOS"
+      - name: Write the checksums
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Upload to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
