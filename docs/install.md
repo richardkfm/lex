@@ -1,0 +1,64 @@
+# Install
+
+Every release has a Windows installer, and Linux packages and an AppImage,
+for x86-64 (amd64). Download them from the release page, or with the
+[GitHub CLI](https://cli.github.com):
+
+```sh
+gh release download --repo richardkfm/lex --pattern '*'
+```
+
+## Windows
+
+Windows 10 1809 or later. Run `Lex-Setup-<version>-windows-amd64.exe`: it
+installs Lex for the current user in `%LOCALAPPDATA%\Programs\Lex`, without
+administrator rights, with a Start menu shortcut and an uninstaller in
+Settings. The installer isn't signed, so SmartScreen may warn about it:
+choose *More info → Run anyway*.
+
+Before you install a new version, run **Quit and End All Sessions** from the
+command palette (Ctrl+Shift+P). The session server keeps `Lex.exe` in use,
+and the installer can't replace it while the server runs.
+
+## Linux
+
+x86-64 with glibc 2.28 or later (Debian 10, Ubuntu 20.04 and later), GTK 3
+and OpenGL. On Debian and Ubuntu, install the package, which puts Lex in
+`/opt/lex` and in the applications menu:
+
+```sh
+sudo apt install ./lex_<version>_amd64.deb
+```
+
+On other distributions, or without root, run the install script as your
+user. It installs the archive in `~/.local/lex.app` with its desktop entry
+and icon:
+
+```sh
+sh install.sh lex-<version>-linux-amd64.tar.gz
+```
+
+`sh install.sh --uninstall` removes Lex again, and keeps its settings and
+sessions. Neither method adds a `lex` command, because `/usr/bin/lex`
+belongs to flex's `lex`. Start Lex from the applications menu, or run
+`/opt/lex/lex`.
+
+Or run the AppImage, one file that needs no installing, on any
+distribution:
+
+```sh
+chmod +x Lex-<version>-x86_64.AppImage
+./Lex-<version>-x86_64.AppImage
+```
+
+It uses the system's GTK and graphics drivers, as the packages do, and
+FUSE to mount itself (`fusermount`, from the `fuse` or `fuse3` package,
+which most desktops have). It adds no menu entry by itself: Gear Lever or
+AppImageLauncher integrate it, and update it from the `.zsync` of the
+latest release. For its icon in the taskbar, it registers a hidden
+`lex.desktop` and its icon in `~/.local/share`, as KDE and GNOME look a
+Wayland window's icon up by that name, unless a package or `install.sh`
+put a `lex.desktop` there. The session server runs from the AppImage too, so keep the
+file in one place: replacing it with a new version, or running another
+copy, ends the sessions of the one before, as installing a new version
+does. `SHA256SUMS` lists the checksums of the files.

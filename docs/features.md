@@ -1,0 +1,126 @@
+# Features
+
+Everything Lex does, in detail. The [README](../README.md) has the short list.
+
+![Lex](screenshot.png)
+
+- **Tabs and split panes.** Every pane is a flat card in a hairline rim, the
+  focused one in a brighter rim, with its program's icon, name and directory
+  in its header, and buttons to split right, split down, zoom and close.
+  Drag the gaps between panes to resize them (double-click resets a split
+  to half).
+- **Persistent sessions.** Shells run in a session server, a background
+  process of the same binary (`Lex -server`). Quit Lex and everything
+  keeps running; open it again and every tab, split and pane comes back as
+  it was, programs still running. The server keeps each session's screen in
+  a headless libghostty-vt emulator and sends a snapshot on attach, so
+  full-screen programs (lazygit, vim, htop…) come back exactly.
+- **Program activity.** The server watches each terminal's foreground
+  process (`tcgetpgrp`, `/proc`, `sysctl`, `proc_pidinfo`; on Windows, the
+  shell's newest child, its command line and directory): headers and tabs
+  name the program (`Node`, `Git Changes` for lazygit, `Codex`, `SSH host`…)
+  and its working directory, a green dot shows a program printing, and an
+  orange dot marks a pane whose program finished or rang the bell out of
+  sight. When the window is in the background, a long command finishing
+  posts a notification.
+- **Tab icons** stack the tiles of a tab's programs, the focused pane's in
+  front, as Rex does: little rimmed cards in their programs' colors, the
+  others peeking out behind. Tabs reorder by dragging, rename by double-click, and
+  have a context menu.
+- **Host chip** with the machine's name and model; its popover shows the
+  chip, memory, OS and the session server.
+- **Command palette** (Ctrl+Shift+P, or the ⚡ button): every command, and
+  every pane to jump to, fuzzy-matched.
+- **Six themes**, each coloring the window, the panes and the terminals'
+  sixteen colors: **Aurora**, the look of
+  [patina](https://github.com/patina-os/patina), true black with neon
+  green as the accent and violet as the second color, and **Aurora
+  Light** on lavender white; **Ember**, warm amber on charcoal;
+  **Tidepool**, aqua on deep ink; **Orchid**, soft rose and lilac; and
+  **Paper**, ink on warm paper. Pick one, or match the system's
+  appearance with a dark theme and a light one. The theme cards are in
+  the settings, and every theme is in the command palette and the View ▸
+  Theme menu. KDE's thin Breeze icons on the buttons and
+  [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)'s
+  glyphs for programs.
+- **A background** behind the title bar and the panes, which turn
+  translucent over it: one of four patterns Lex draws itself (Nebula,
+  Dunes, Dots, Lines), or an image of your own, chosen with the system's
+  file dialog, which you fill, fit, tile or center. Set the panes'
+  opacity, and how much the background is dimmed (faded in a light
+  theme) and blurred. Lex keeps your image's path.
+- **Motion, on asking**: off until you turn on *Animate panes and tabs*
+  in the Look section of the settings. Panes then glide into place as
+  they split, close and zoom, a new pane uncovered by the one making room
+  for it, and tabs slide in the way of the tab bar; a pane's terminal
+  keeps its size on the way and takes the new one once there, so that its
+  program redraws once. Nothing moves while the system asks for less
+  motion.
+- **Animation panes**: a pane that plays a scene in place of a terminal.
+  To open one, open the command palette (Ctrl+Shift+P, or the ⚡ button),
+  type the scene's name, as `helix`, and press Enter: *Animation: Dune
+  Sea*, *Neon Grid*, *Garden City*, *Helix*, *Aurora*, *Oscilloscope*
+  (Lissajous figures on a scope's screen), *Traceroute* (a network
+  being scanned, packets running along its links) or *Night Build* (a
+  build log patching, testing and committing by itself) opens beside
+  the focused pane (on macOS, Shell ▸ Split with Animation too). The arrows
+  in its header switch scenes, it closes and zooms as any pane, and the
+  layout keeps it. Lex draws the scenes on the terminal's grid, eight
+  pixels to a cell, as braille's dots, and characters for the details,
+  as terminal art does; a larger pane shows more of the place: more sky,
+  more dunes, more towers, a larger screen, more of the network, more of the log. The places take the colors of the theme: sky
+  and shade its second color, their subject its accent, lamps its
+  yellow, each keeping its own light, so they stay dark in a light theme
+  too (Settings ▸ Look ▸ Motion ▸ *Scenes in theme colors*, on unless
+  turned off; Helix is in the theme's colors either way). A scene plays
+  while it shows, and holds still while the system asks for less
+  motion.
+- **An Oh My Posh prompt**, on asking (Text section): new panes'
+  shells load your own configuration, and then
+  [Oh My Posh](https://ohmyposh.dev), which you install, in Lex's theme:
+  two lines, the folder in a pill of the accent, the git branch and its
+  state, a long command's time, the user and the clock, past prompts
+  shrunk to the folder. Its colors are the terminal's sixteen, so it
+  takes the theme of the window and changes with it. Bash, zsh, fish and
+  PowerShell; Lex starts them with files of its own (`prompt/` in the
+  data directory) that load yours, and changes none of yours.
+- **Pane tints**: a pane takes a color of the theme while what runs in
+  it is worth keeping in mind: a remote session (ssh, mosh), root (sudo,
+  su, doas), a container (docker or podman exec, kubectl exec), or, on
+  asking, an AI agent (Claude Code, Codex). The color shows in the rim,
+  in the header too with a word naming the kind, or over the whole
+  pane, and goes once the program ends. The Panes section of the
+  settings turns tints off, all at once or by kind.
+- **Fonts**: JetBrains Mono embedded for the terminals, or any of the
+  system's monospaced fonts (or all of them, on asking), searchable; the
+  rest of the window in the system's font or another. The icons of
+  prompts, file listings and editors' status lines come from
+  [Nerd Fonts](https://www.nerdfonts.com)' symbols, embedded too, where
+  your font has none of its own.
+- **Settings** behind the gear of the title bar (Ctrl+Shift+, or
+  View ▸ Settings…), in four sections: Look (theme, background and
+  motion), Panes (pane tints), Text (fonts, text size (Ctrl+= Ctrl+-
+  Ctrl+0), line spacing, the cursor's shape and blinking, ligatures, the
+  Oh My Posh prompt), and General
+  (the notification of a long command finishing in the background). They show in every
+  pane at once and are kept in `settings.json`, in the data directory.
+- **Addressable panes**, as Rex has them: a command in one pane, or a
+  script or an agent such as Claude Code, lists the panes, types into
+  one, presses keys in it and reads what it shows ([Addressable panes](addressable-panes.md)).
+
+## Shortcuts
+
+The [README](../README.md#shortcuts) lists them.
+
+Ctrl+wheel zooms one pane for a while: changing the text size with
+Ctrl+= Ctrl+- Ctrl+0, or any setting, sets every pane back to the
+settings' size.
+
+Close Tab, Equalize Panes and Quit and End All Sessions are in the command
+palette. Control and a letter are the terminal's (Ctrl+C, Ctrl+D,
+Ctrl+W…), so Lex's shortcuts take Shift too, as copying and pasting do
+(Ctrl+Shift+C, Ctrl+Shift+V), and none take Control and Alt, which type
+characters (AltGr) on many keyboards.
+
+On macOS the shortcuts take ⌘ instead (⌘T, ⌘D, ⇧⌘P…), and the menus
+list them all.
