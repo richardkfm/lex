@@ -1,0 +1,96 @@
+# Develop and build
+
+Lex needs [Go](https://go.dev/dl/) 1.27+ and MyGo 0.7, whose CLI
+`go.mod` pins as a tool:
+
+```sh
+go tool mygo dev     # Lex Dev, rebuilt and restarted as the code changes
+go test ./...        # the server, and the view without a window
+go tool mygo build   # build/<os>-<arch>/: the app and its packages
+go run ./tools/mkicon  # redraw resources/icon.png
+sh tools/appimage.sh   # pack the Linux build as an AppImage
+sh tools/natives.sh linux-amd64 windows-amd64  # fetch the terminal library ahead, as CI does
+```
+
+`go tool mygo build -platform windows/amd64,linux/amd64` builds the Windows
+installer and the Linux packages on any machine, without cgo.
+`tools/appimage.sh` then packs `build/linux-amd64` as an AppImage on an
+x86-64 Linux machine, with appimagetool and the AppImage runtime at the
+versions and checksums it pins, and its `.zsync` when `zsyncmake` is
+installed (`apt install zsync`). The Windows
+installer needs [NSIS](https://nsis.sourceforge.io) (`apt install nsis`,
+`brew install makensis`) off Windows.
+
+`go get -tool github.com/egoist/mygo/cmd/mygo@latest` updates MyGo and its
+CLI together.
+
+The app keeps its state in its data directory: the server's socket and
+log, `layout.json` and `settings.json`, and with the Oh My Posh prompt on,
+`prompt/`, the theme and the files that start the shells with it. That is `~/Library/Application
+Support/Lex` on macOS, `%AppData%\Lex` on Windows and `~/.config/Lex` on
+Linux, and `Lex Dev` for `mygo dev`'s, so that developing never touches the
+sessions of the app you use. `LEX_DIR` names another directory, and so does
+GoRex's `GOREX_DIR`. The sessions outlive the app, but not a rebuild: a
+development build replaces a server that an older build started, ending
+its sessions, which then start again in the same directories.
+
+## Windows
+
+Lex runs on Windows 10 1809 or later, whose ConPTY runs the shells. Panes
+run `$SHELL` when it names a Windows program (`nu`,
+`C:\Program Files\Git\bin\bash.exe`), else PowerShell (`pwsh`, then
+`powershell`), else `cmd`. PowerShell's `cd` leaves its process's directory
+where it was, so Lex starts it with a prompt that sets it, wrapping the
+profile's own prompt: the header then follows it, and new panes open there.
+The window is frameless and its title bar draws minimize, maximize and close
+with the other buttons; it resizes from its sides and bottom, not its top.
+
+## Linux
+
+Lex runs on GTK 3 and draws with OpenGL (or on the CPU without a GPU). Panes
+run your login shell, `$SHELL`, else `/bin/sh`; fish starts without its
+greeting, which some distributions make a system summary (CachyOS runs
+fastfetch). As on Windows, the window
+is frameless and its title bar draws minimize, maximize and close on its
+right, beside the other buttons. A Wayland compositor that decorates windows
+(KWin, Sway…) is told not to. There is no menu bar: the command palette
+(Ctrl+Shift+P) and the shortcuts run every command. The host popover reads the model
+from the firmware (`/sys/class/dmi/id`, or the device tree), and the
+processor and memory from `/proc`.
+
+## Releasing
+
+Push a tag of the version, or create it with a new release on GitHub
+(*Draft a new release*, then a new tag):
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) checks that
+the tag is a version (`vX.Y.Z`), tests Lex on Linux and Windows, builds the
+Windows installer, the Linux packages and the AppImage on Ubuntu at the
+tag's version, and uploads them with `SHA256SUMS` to the tag's release. When the tag has no
+release yet, it makes a draft: review it and publish it. Builds without a
+tag, such as pull requests and local builds, take `version` from
+`mygo.json`, so bump it now and then to keep it near the releases. The same
+build runs for every pull request, and its packages are kept as an artifact
+of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
+
+## Layout
+
+| | |
+|---|---|
+| `main.go` | the app, its window, and `-server` |
+| `cli.go`, `panes.go` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names |
+| `state.go` | tabs, the tree of splits, panes, saving and restoring the layout |
+| `view.go`, `tabs.go`, `host.go`, `commands.go`, `settingsview.go` | the interface: title bar, tabs, panes, host popover, menus, palette and settings panel |
+| `motion.go` | how panes and tabs move, when the settings animate them |
+| `animations.go`, `animscenes.go`, `animcolors.go` | animation panes: the grid they are drawn on, the scenes, and their theme colors |
+| `programs.go` | how programs show: names and glyphs |
+| `style.go`, `settings.go` | colors, fonts, terminal themes; the settings and how they apply |
+| `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, the modes and keys of addressable panes (`modes.go`, `keys.go`), and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
+
+Not replicated: Rex's connections to servers on other machines. Lex's
+server listens on a local socket only.
