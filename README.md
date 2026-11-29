@@ -5,7 +5,7 @@ A terminal of tabs, split panes and sessions that outlive the app, after
 and forked from [GoRex](https://github.com/egoist/gorex) by EGOIST. Written in
 Go with [MyGo](https://mygo.egoist.dev)'s native UI and its terminal plugin
 (Ghostty's libghostty-vt). No webview, no cgo: one ~18 MB app, for Windows and
-Linux.
+Linux, and macOS in an experimental build.
 
 [![A Claude Code session files a sub-issue in Linear and hands it with Lex send to the Claude Code session in the pane below right, which takes it up, beside an Oscilloscope animation](docs/demo.gif)](docs/demo.mp4)
 
@@ -43,13 +43,17 @@ Lex capture codex --lines 50       # read the last 50 lines of the pane running 
 ## Install
 
 Every [release](https://github.com/richardkfm/lex/releases) has these, for
-x86-64:
+x86-64, and a disk image for Apple Silicon Macs:
 
 - **Windows 10 1809 or later**: `Lex-Setup-<version>-windows-amd64.exe`, for
   the current user, without administrator rights.
 - **Debian, Ubuntu**: `sudo apt install ./lex_<version>_amd64.deb`.
 - **Any distribution**: `sh install.sh lex-<version>-linux-amd64.tar.gz` as
   your user, or the AppImage, which needs no installing.
+- **macOS 13 or later, Apple Silicon** (experimental, not yet tested on a
+  Mac): open `Lex-<version>-macos-arm64.dmg` and drag Lex to Applications.
+  It isn't notarized: the first time, macOS refuses to open it, and
+  System Settings ▸ Privacy & Security ▸ *Open Anyway* lets it.
 
 Before upgrading, run **Quit and End All Sessions** from the command
 palette. More in [Install](docs/install.md).
