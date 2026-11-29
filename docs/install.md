@@ -40,7 +40,8 @@ sh install.sh lex-<version>-linux-amd64.tar.gz
 
 `sh install.sh --uninstall` removes Lex again, and keeps its settings and
 sessions. Neither method adds a `lex` command, because `/usr/bin/lex`
-belongs to flex's `lex`. Start Lex from the applications menu, or run
+belongs to flex's `lex`; Lex's own panes have one, for its
+[command line](addressable-panes.md). Start Lex from the applications menu, or run
 `/opt/lex/lex`.
 
 Or run the AppImage, one file that needs no installing, on any

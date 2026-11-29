@@ -28,7 +28,8 @@ installer needs [NSIS](https://nsis.sourceforge.io) (`apt install nsis`,
 CLI together.
 
 The app keeps its state in its data directory: the server's socket and
-log, `layout.json` and `settings.json`, and with the Oh My Posh prompt on,
+log, `layout.json` and `settings.json`, `bin/` with the `lex` command of the
+panes' shells, and with the Oh My Posh prompt on,
 `prompt/`, the theme and the files that start the shells with it. That is `~/Library/Application
 Support/Lex` on macOS, `%AppData%\Lex` on Windows and `~/.config/Lex` on
 Linux, and `Lex Dev` for `mygo dev`'s, so that developing never touches the

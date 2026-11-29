@@ -5,10 +5,10 @@ package main
 // it, and read what it shows. They talk to the session server, which has
 // every pane's terminal, so they work with the window closed too.
 //
-//	Lex list [--json]
-//	Lex send <pane> [--enter] [--paste] [--] [text…]
-//	Lex send-key <pane> <key>…
-//	Lex capture <pane> [--lines N | --all] [--json]
+//	lex list [--json]
+//	lex send <pane> [--enter] [--paste] [--] [text…]
+//	lex send-key <pane> <key>…
+//	lex capture <pane> [--lines N | --all] [--json]
 //
 // A pane is named by its ID as list shows it, or the start of one; by "."
 // for the pane the command runs in (LEX_SESSION), or left, right, up and
@@ -37,10 +37,13 @@ var cliCommands = map[string]func(c *rex.Client, args []string, out io.Writer) e
 }
 
 const cliUsage = `Usage:
-  Lex list [--json]                               the panes, with their IDs
-  Lex send <pane> [--enter] [--paste] [text…]     type text into a pane (no text: stdin)
-  Lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
-  Lex capture <pane> [--lines N | --all] [--json] the text a pane shows
+  lex list [--json]                               the panes, with their IDs
+  lex send <pane> [--enter] [--paste] [text…]     type text into a pane (no text: stdin)
+  lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
+  lex capture <pane> [--lines N | --all] [--json] the text a pane shows
+
+In Lex's panes, lex is on the PATH; elsewhere, run Lex's executable with
+these arguments ($LEX_BIN in a pane).
 
 <pane> is one of:
   .                         this pane
@@ -234,7 +237,7 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	if len(rest) == 0 {
-		return errors.New("which pane? (Lex send <pane> [text…])")
+		return errors.New("which pane? (lex send <pane> [text…])")
 	}
 	ref, err := paneRef(c, rest[0])
 	if err != nil {
@@ -272,7 +275,7 @@ func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	if len(rest) < 2 {
-		return errors.New("which pane and keys? (Lex send-key <pane> <key>…)")
+		return errors.New("which pane and keys? (lex send-key <pane> <key>…)")
 	}
 	ref, err := paneRef(c, rest[0])
 	if err != nil {
@@ -295,7 +298,7 @@ func cliCapture(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	if len(rest) != 1 {
-		return errors.New("which pane? (Lex capture <pane>)")
+		return errors.New("which pane? (lex capture <pane>)")
 	}
 	ref, err := paneRef(c, rest[0])
 	if err != nil {
