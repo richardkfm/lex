@@ -1,12 +1,11 @@
 package main
 
 import (
-	"fmt"
 	"runtime"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,44 +22,36 @@ const (
 // tabStrip draws the tabs, flat on the title bar, in a row as wide as they
 // are, which shrinks with them when the title bar has no room for them all.
 // The row is part of the title bar: the gaps between tabs drag the window.
-func (a *App) tabStrip(c *ui.Context, k *colors) {
-	widths := make([]float32, len(a.tabs))
-	total := float32(4 + max(len(a.tabs)-1, 0)) // the padding and separators
-	for i, t := range a.tabs {
-		widths[i] = tabWidth(c, t)
-		total += widths[i]
-	}
-	track := ui.Row(c).Basis(total).Shrink(1).MinWidth(0).Height(tabH + 4).Padding(2).
-		AlignItems(ui.Center).ClipX().DragWindow().Role(ui.RoleTabList).Label("Tabs")
-	tabs := slices.Clone(a.tabs)
-	track.Children(func() {
-		for i, t := range tabs {
-			if i > 0 {
-				sep := ui.Box(c).Size(1, 16).Shrink(0)
-				if i != a.active && i-1 != a.active {
-					sep.Background(k.sep)
-				}
+func (a *App) tabStrip() {
+	track := ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Height(tabH+4), s.Padding(2), s.Align(s.Center), s.Overflow(s.ClipX),
+		s.Basis(func() s.Length {
+			a.watch()
+			total := float32(4 + max(len(a.tabs)-1, 0)) // the padding and separators
+			for _, t := range a.tabs {
+				total += tabWidth(t)
 			}
-			a.tabItem(c, k, i, t, widths[i])
-		}
+			return s.Px(total)
+		})).DragWindow().Role(ui.RoleTabList).Label("Tabs")
+	track.Children(func() {
+		ui.For(func() []*Tab { a.watch(); return slices.Clone(a.tabs) }, func(t *Tab) int { return t.ID }, a.tabItem)
 	})
 }
 
 // tabWidth returns the width a tab takes when the title bar has room: its
 // tiles and its label, the label faded out past tabMaxW, and room for its
 // close button or its dot.
-func tabWidth(c *ui.Context, t *Tab) float32 {
+func tabWidth(t *Tab) float32 {
 	name, detail := t.label()
-	w, _ := c.MeasureText(0, tabLabel(name, detail, ui.Color{}, ui.Color{})...)
+	w := ui.ShapeRichText(tabLabel(name, detail, s.Color{}, s.Color{}), s.Attr{}, 0).Width
 	tiles := float32(tileW + tileStep*min(len(t.panes())-1, 2) + 2)
 	return min(max(6+tiles+9+w+9+18+10, tabMinW), tabMaxW)
 }
 
 // tabLabel is the label of a tab: the name and, fainter, the detail.
-func tabLabel(name, detail string, nameColor, detailColor ui.Color) []ui.Span {
+func tabLabel(name, detail string, nameColor, detailColor s.Color) []ui.Span {
 	return []ui.Span{
-		{Text: name, Size: 13.5, Weight: 500, Color: nameColor},
-		{Text: " " + detail, Size: 13.5, Weight: 400, Color: detailColor},
+		{Text: name, Style: s.Of(s.FontSize(13.5), s.FontWeight(500), s.TextColor(nameColor))},
+		{Text: " " + detail, Style: s.Of(s.FontSize(13.5), s.FontWeight(400), s.TextColor(detailColor))},
 	}
 }
 
@@ -68,92 +59,146 @@ func tabLabel(name, detail string, nameColor, detailColor ui.Color) []ui.Span {
 // them, to drag the window by.
 const titleFree = 56
 
-// tabItem draws a tab: the tiles of its panes' programs and its label.
-func (a *App) tabItem(c *ui.Context, k *colors, i int, t *Tab, width float32) {
-	active := i == a.active
-	e := ui.Row(c.Key(t.ID)).Height(tabH).Basis(width).Shrink(1).MinWidth(64).
-		Padding(0, 10, 0, 5).Gap(9).AlignItems(ui.Center).Radius(tabR).Role(ui.RoleTab).Selected(active)
-	name, detail := t.label()
-	e.Label(name + " " + detail)
-	// The active tab is patina's selection: a faint fill of the accent in
-	// a thin edge of it.
-	if active {
-		e.Background(k.selFill).Border(1, k.selEdge)
-	} else if e.Hovered() {
-		e.Background(k.hover)
-	}
-	e.Transition(tabItemMotion())
-	e.Drag(t)
-	if dragged, ok := ui.Drop[*Tab](e); ok && dragged != t {
-		a.moveTab(dragged, i)
-	}
-	if _, over := ui.DragOver[*Tab](e); over {
-		e.Border(1.5, k.accent)
-	}
-	if e.Dragging() {
-		e.Opacity(0.4)
-	}
-	if e.Clicked() && !active {
-		a.selectTab(i)
-	}
-	if e.DoubleClicked() {
-		a.selectTab(i)
-		a.startRename()
-	}
-	e.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, t) })
-	// The tab stays hovered while its close button is pressed, which it
-	// shows then.
-	hovered := e.Hovered()
-	e.Children(func() {
-		a.tiles(c, k, t)
-		if a.renaming == t {
-			a.renameField(c, t, name)
-			return
-		}
-		nameColor, detailColor := k.text, k.textFaint
-		if !active {
-			nameColor = k.textMuted
-		}
-		label := ui.Box(c).Grow(1).MinWidth(0).Height(18)
-		label.Draw(func(p *ui.Painter, r ui.Rect) {
-			fadeText(p, r, tabLabel(name, detail, nameColor, detailColor))
-		})
-		if hovered && len(a.tabs) > 1 {
-			x := iconButton(c, k, "window-close", "Close Tab", 18, 14).Tooltip("Close Tab")
-			if x.Clicked() {
-				a.later(c, func() { a.closeTab(t) })
+// tabItem draws a tab, after a separator from the one before: the tiles
+// of its panes' programs and its label.
+func (a *App) tabItem(t *Tab) {
+	index := func() int { a.watch(); return slices.Index(a.tabs, t) }
+	active := func() bool { a.watch(); return a.tab() == t }
+	ui.Show(func() bool { return index() > 0 }, func() {
+		ui.Box().Style(s.Width(1), s.Height(16), s.NoShrink(true), s.Background(func() s.Color {
+			k, i := a.k(), index()
+			if i == a.active || i-1 == a.active {
+				return s.Transparent
 			}
-		} else if t.attention() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(k.attention).Margin(0, 5, 0, 0)
-		} else if a.tabBusy(c, t) {
-			activityDot(c, k.busy, 5.5)
+			return k.sep
+		}))
+	})
+	hovered, dragging, over := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
+	e := ui.Row().Style(s.Height(tabH), s.Shrink(1), s.MinWidth(64), s.Padding(0, 10, 0, 5), s.Gap(9), s.Align(s.Center),
+		s.Radius(tabR), s.Dynamic(func() s.Attr {
+			k := a.k()
+			st := s.Of(s.Basis(tabWidth(t)), tabItemMotion(prefs.Animate))
+			// The active tab is patina's selection: a faint fill of the
+			// accent in a thin edge of it.
+			if a.tab() == t {
+				st = s.Of(st, s.Background(k.selFill), s.BorderWidth(1), s.BorderColor(k.selEdge))
+			} else {
+				st = s.Of(st, s.Hover(s.Background(k.hover)))
+			}
+			if over.Get() {
+				st = s.Of(st, s.BorderWidth(1.5), s.BorderColor(k.accent))
+			}
+			if dragging.Get() {
+				st = s.Of(st, s.Opacity(0.4))
+			}
+			return st
+		})).Role(ui.RoleTab).Checked(active).
+		Label(func() string {
+			a.watch()
+			name, detail := t.label()
+			return name + " " + detail
+		})
+	e.Drag(t).OnDragging(dragging.Set)
+	e.OnDragOver(func(d *Tab, in bool) { over.Set(in && d != t) })
+	e.OnDrop(func(d *Tab, _ ui.Point) {
+		over.Set(false)
+		if d != t {
+			a.moveTab(d, slices.Index(a.tabs, t))
 		}
+	})
+	e.OnClick(func() {
+		if i := slices.Index(a.tabs, t); i >= 0 && a.tab() != t {
+			a.selectTab(i)
+		}
+	})
+	e.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+			a.selectTab(slices.Index(a.tabs, t))
+			a.startRename()
+		}
+	})
+	e.OnHover(hovered.Set)
+	e.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, t) })
+	e.Children(func() {
+		a.tiles(t)
+		ui.Show(func() bool { a.watch(); return a.renaming == t }, func() {
+			a.renameField(t)
+		}, func() {
+			label := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(18))
+			label.Draw(func(p *ui.Painter, r ui.Rect) {
+				k := colorsFor(p.Theme().Dark)
+				name, detail := t.label()
+				nameColor := k.text
+				if a.tab() != t {
+					nameColor = k.textMuted
+				}
+				fadeText(p, r, name, detail, nameColor, k.textFaint)
+			})
+			ui.Effect(func() {
+				a.k()
+				label.Repaint()
+			})
+		})
+		// The close button shows while the pointer is over the tab, and
+		// else its attention or its program printing.
+		type mark struct {
+			kind int
+			dark bool
+		}
+		ui.DynamicOn(func() mark {
+			a.watch()
+			switch {
+			case hovered.Get() && len(a.tabs) > 1:
+				return mark{1, false}
+			case t.attention():
+				return mark{2, a.dark()}
+			case a.tabBusy(t):
+				return mark{3, a.dark()}
+			}
+			return mark{}
+		}, func(m mark) {
+			k := colorsFor(m.dark)
+			switch m.kind {
+			case 1:
+				a.iconButton("window-close", "Close Tab", 18, 14).Tooltip("Close Tab").
+					OnClick(a.act(func() { a.closeTab(t) }))
+			case 2:
+				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(k.attention), s.Margin(0, 5, 0, 0))
+			case 3:
+				activityDot(k.busy, 5.5)
+			}
+		})
 	})
 }
 
 // renameField edits the name of a tab in place: Enter or moving the focus
 // away keeps it, Escape goes back, and an empty name follows the panes
 // again.
-func (a *App) renameField(c *ui.Context, t *Tab, name string) {
-	in := ui.TextInput(c, &a.renameText).Placeholder(name).Grow(1).MinWidth(0).Height(22).FontSize(13).AutoFocus()
+func (a *App) renameField(t *Tab) {
+	text := ui.NewSignal(t.Name)
+	name, _ := t.label()
+	focused := false
 	done := func(keep bool) {
-		if keep {
-			t.Name = strings.TrimSpace(a.renameText)
-			a.changed()
+		if a.renaming != t {
+			return
 		}
-		a.renaming, a.renameFocus = nil, false
+		if keep {
+			t.Name = strings.TrimSpace(text.Peek())
+		}
+		a.renaming = nil
 		a.focusReq = t.Focus
+		a.changed()
 	}
-	switch {
-	case in.Shortcut(0, ui.KeyEscape):
-		done(false)
-	case in.Submitted():
-		done(true)
-	case in.Focused():
-		a.renameFocus = true
-	case a.renameFocus:
-		done(true) // the focus went elsewhere
-	}
+	in := ui.TextInput(text).Placeholder(name).OnSubmit(func() { done(true) }).AutoFocus()
+	in.Style(s.Grow(1), s.MinWidth(0), s.Height(22), s.FontSize(13))
+	in.OnShortcut(0, ui.KeyEscape, func() { done(false) })
+	in.OnFocus(func(on bool) {
+		if on {
+			focused = true
+		} else if focused {
+			done(true) // the focus went elsewhere
+		}
+	})
 }
 
 func (t *Tab) attention() bool {
@@ -165,9 +210,9 @@ func (t *Tab) attention() bool {
 	return false
 }
 
-func (a *App) tabBusy(c *ui.Context, t *Tab) bool {
+func (a *App) tabBusy(t *Tab) bool {
 	for _, p := range t.panes() {
-		if a.statusOf(c, p) == statusRunning {
+		if a.statusOf(p) == statusRunning {
 			return true
 		}
 	}
@@ -187,69 +232,68 @@ func (a *App) moveTab(t *Tab, to int) {
 }
 
 func (a *App) tabMenu(m *ui.Menu, t *Tab) {
-	if m.Item("Rename Tab…").Chosen() {
+	m.Item("Rename Tab…").OnClick(a.act(func() {
 		a.selectTab(slices.Index(a.tabs, t))
 		a.startRename()
-	}
-	if t.Name != "" && m.Item("Reset Name").Chosen() {
-		t.Name = ""
-		a.changed()
+	}))
+	if t.Name != "" {
+		m.Item("Reset Name").OnClick(a.act(func() {
+			t.Name = ""
+			a.changed()
+		}))
 	}
 	m.Separator()
 	i := slices.Index(a.tabs, t)
-	if m.Item("Move Left").Disabled(i <= 0).Chosen() {
-		a.moveTab(t, i-1)
-	}
-	if m.Item("Move Right").Disabled(i >= len(a.tabs)-1).Chosen() {
-		a.moveTab(t, i+1)
-	}
+	m.Item("Move Left").Disabled(i <= 0).OnClick(func() { a.moveTab(t, slices.Index(a.tabs, t)-1) })
+	m.Item("Move Right").Disabled(i >= len(a.tabs)-1).OnClick(func() { a.moveTab(t, slices.Index(a.tabs, t)+1) })
 	m.Separator()
 	mods, key := ui.Cmd, ui.KeyT
 	if runtime.GOOS != "darwin" {
 		mods, key = cmdNewTab.Other.Mods, cmdNewTab.Other.Key
 	}
-	if m.Item("New Tab").Shortcut(mods, key).Chosen() {
-		a.newTab(a.currentDir())
-	}
-	if m.Item("Close Tab").Chosen() {
-		a.laterService(func() { a.closeTab(t) })
-	}
-	if m.Item("Close Other Tabs").Disabled(len(a.tabs) < 2).Chosen() {
-		a.laterService(func() {
-			for _, o := range slices.Clone(a.tabs) {
-				if o != t {
-					a.closeTab(o)
-				}
+	m.Item("New Tab").Shortcut(mods, key).OnClick(func() { a.newTab(a.currentDir()) })
+	m.Item("Close Tab").OnClick(func() { a.closeTab(t) })
+	m.Item("Close Other Tabs").Disabled(len(a.tabs) < 2).OnClick(func() {
+		for _, o := range slices.Clone(a.tabs) {
+			if o != t {
+				a.closeTab(o)
 			}
-		})
-	}
+		}
+	})
 }
 
 // tiles draws the tiles of a tab's programs: the focused pane's in front,
 // the others peeking out behind it.
-func (a *App) tiles(c *ui.Context, k *colors, t *Tab) {
-	panes := t.panes()
-	front := t.Focus
-	var back []*Pane
-	for _, p := range panes {
-		if p != front {
-			back = append(back, p)
+func (a *App) tiles(t *Tab) {
+	back := func() []*Pane {
+		var back []*Pane
+		for _, p := range t.panes() {
+			if p != t.Focus {
+				back = append(back, p)
+			}
 		}
+		return back[:min(len(back), 2)]
 	}
-	if len(back) > 2 {
-		back = back[:2]
-	}
-	w := float32(tileW + tileStep*len(back) + 2)
-	ui.Box(c).Size(w, tileH+4).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+	box := ui.Box().Style(s.Height(tileH+4), s.NoShrink(true), s.Width(func() s.Length {
+		a.watch()
+		return s.Px(float32(tileW + tileStep*len(back()) + 2))
+	}))
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		k := colorsFor(p.Theme().Dark)
+		back := back()
 		y := r.Y + 2
 		for i := len(back) - 1; i >= 0; i-- {
 			x := r.X + 1 + float32(tileStep*(i+1))
 			inset := float32(i+1) * 0.8
 			drawTile(p, k, ui.Rect{X: x, Y: y + inset, W: tileW, H: tileH - 2*inset}, paneProgram(back[i]), false)
 		}
-		if front != nil {
-			drawTile(p, k, ui.Rect{X: r.X + 1, Y: y, W: tileW, H: tileH}, paneProgram(front), true)
+		if t.Focus != nil {
+			drawTile(p, k, ui.Rect{X: r.X + 1, Y: y, W: tileW, H: tileH}, paneProgram(t.Focus), true)
 		}
+	})
+	ui.Effect(func() {
+		a.k()
+		box.Repaint()
 	})
 }
 
@@ -268,14 +312,14 @@ func paneProgram(p *Pane) program {
 // is in front.
 func drawTile(p *ui.Painter, k *colors, r ui.Rect, prog program, glyph bool) {
 	const rad = 4.5
-	p.Shadow(r, rad, 0, 0.5, 1.5, 0, ui.RGBA(0, 0, 0, 0.18))
+	p.Shadow(r, rad, 0, 0.5, 1.5, 0, s.RGBA(0, 0, 0, 0.18))
 	rim := ui.Rect{X: r.X - 1, Y: r.Y - 1, W: r.W + 2, H: r.H + 2}
 	p.Fill(rim, k.tileRim, rad+1)
 	p.Fill(r, prog.TileBg, rad)
 	if prog.TileBorder {
-		p.Stroke(r, ui.RGBA(0, 0, 0, 0.12), rad, 0.5)
+		p.Border(r, s.RGBA(0, 0, 0, 0.12), 0.5, rad)
 	}
-	p.FillGradient(r, ui.LinearGradient{From: ui.RGBA(255, 255, 255, 0.18), To: ui.RGBA(255, 255, 255, 0), Angle: 180, End: 0.6}, rad)
+	p.FillGradient(r, ui.LinearGradient{From: s.RGBA(255, 255, 255, 0.18), To: s.RGBA(255, 255, 255, 0), Angle: 180, End: 0.6}, rad)
 	if !glyph {
 		return
 	}
@@ -283,75 +327,39 @@ func drawTile(p *ui.Painter, k *colors, r ui.Rect, prog program, glyph bool) {
 	if g == "" {
 		g = prog.Glyph
 	}
-	s := float32(11)
-	p.Icon(icon(g), ui.Rect{X: r.X + (r.W-s)/2, Y: r.Y + (r.H-s)/2, W: s, H: s}, prog.TileFg)
+	sz := float32(11)
+	p.Icon(icon(g), ui.Rect{X: r.X + (r.W-sz)/2, Y: r.Y + (r.H-sz)/2, W: sz, H: sz}, prog.TileFg)
 }
 
-// fadeText draws spans on a line, fading the end out when they do not
-// fit, rather than cutting them with an ellipsis.
-func fadeText(p *ui.Painter, r ui.Rect, spans []ui.Span) {
-	key := fmt.Sprintf("%.0f|%v", r.W, spans)
-	f, ok := fades[key]
-	if !ok {
-		f = layoutFade(p, r.W, spans)
-		if len(fades) > 512 {
-			clear(fades)
-		}
-		fades[key] = f
+// fadeText draws a tab's label on a line, the name and then the detail,
+// fading the end out when they do not fit, rather than cutting them with
+// an ellipsis.
+func fadeText(p *ui.Painter, r ui.Rect, name, detail string, nameColor, detailColor s.Color) {
+	spans := tabLabel(name, detail, nameColor, detailColor)
+	l := ui.ShapeRichText(spans, s.Attr{}, 0)
+	y := r.Y + (r.H-l.Height)/2
+	if l.Width <= r.W {
+		p.TextSpans(l, spans, r.X, y, nameColor)
+		return
 	}
-	p.RichText(r.X, r.Y+(r.H-f.h)/2, 0, f.spans...)
-}
-
-// fades caches the spans of faded texts, by their width and spans.
-var fades = map[string]fadeLayout{}
-
-type fadeLayout struct {
-	spans []ui.Span
-	h     float32
-}
-
-func layoutFade(p *ui.Painter, width float32, spans []ui.Span) fadeLayout {
-	w, h := p.MeasureText(0, spans...)
-	if w <= width {
-		return fadeLayout{spans, h}
-	}
-	r := ui.Rect{W: width}
+	// The characters past the start of the fade lose their opacity as
+	// they near the edge.
 	const fade = 30
-	// Characters are measured one by one; those past the start of the
-	// fade lose their opacity as they near the edge.
-	var out []ui.Span
-	x := float32(0)
-	for _, s := range spans {
-		start := 0
-		for i := 0; i < len(s.Text); {
-			_, n := utf8.DecodeRuneInString(s.Text[i:])
-			ch := s
-			ch.Text = s.Text[i : i+n]
-			cw, _ := p.MeasureText(0, ch)
-			if x+cw > r.W-fade {
-				if start < i {
-					head := s
-					head.Text = s.Text[start:i]
-					out = append(out, head)
-				}
-				f := 1 - (x+cw/2-(r.W-fade))/fade
-				// A color of no alpha is the text's own color: stop
-				// before.
-				ch.Color = ch.Color.Alpha(max(f, 0) * max(f, 0))
-				if ch.Color.A < 4 {
-					return fadeLayout{out, h}
-				}
-				out = append(out, ch)
-				start = i + n
+	names := len([]rune(name))
+	p.Clip(r, 0, func() {
+		p.TextColored(l, r.X, y, nameColor, func(i int) (s.Color, bool) {
+			col := nameColor
+			if i >= names {
+				col = detailColor
 			}
-			x += cw
-			i += n
-		}
-		if start < len(s.Text) {
-			tail := s
-			tail.Text = s.Text[start:]
-			out = append(out, tail)
-		}
-	}
-	return fadeLayout{out, h}
+			x0, _, _ := l.Caret(i)
+			x1, _, _ := l.Caret(i + 1)
+			mid := (x0 + x1) / 2
+			if mid <= r.W-fade {
+				return col, true
+			}
+			f := max(1-(mid-(r.W-fade))/fade, 0)
+			return col.Alpha(f * f), true
+		})
+	})
 }

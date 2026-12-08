@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/egoist/mygo/plugins/terminal"
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // A theme is one of the looks the settings offer: the window's colors and
@@ -128,40 +128,40 @@ func themeByID(id string) *theme {
 // rim at 28 %, the selection the accent at 10 % with an edge four times
 // as strong, and hover faces the second color.
 func (t *theme) colors() *colors {
-	text, second, accent := ui.Hex(t.text), ui.Hex(t.second), ui.Hex(t.accent)
+	text, second, accent := s.Hex(t.text), s.Hex(t.second), s.Hex(t.accent)
 	k := &colors{
-		bg:                ui.Hex(t.bg),
-		card:              ui.Hex(t.card),
+		bg:                s.Hex(t.bg),
+		card:              s.Hex(t.card),
 		cardBorder:        text.Alpha(0.12),
 		cardBorderFocused: text.Alpha(0.28),
 		text:              text,
-		textMuted:         ui.Hex(t.muted),
-		textFaint:         ui.Hex(t.faint),
-		iconMuted:         ui.Hex(t.faint),
+		textMuted:         s.Hex(t.muted),
+		textFaint:         s.Hex(t.faint),
+		iconMuted:         s.Hex(t.faint),
 		accent:            accent,
-		onAccent:          ui.Hex(t.onAccent),
+		onAccent:          s.Hex(t.onAccent),
 		selFill:           accent.Alpha(0.10),
 		selEdge:           accent.Alpha(0.40),
 		sep:               text.Alpha(0.12),
-		tile:              ui.Hex(t.tile),
-		tileFg:            ui.Hex(t.tileFg),
-		switchOff:         ui.Hex(t.switchOff),
-		busy:              ui.Hex(t.busy),
-		attention:         ui.Hex(t.attention),
-		danger:            ui.Hex(t.danger),
-		blue:              ui.Hex(t.pal[4]),
-		magenta:           ui.Hex(t.pal[5]),
-		panel:             ui.Hex(t.card),
+		tile:              s.Hex(t.tile),
+		tileFg:            s.Hex(t.tileFg),
+		switchOff:         s.Hex(t.switchOff),
+		busy:              s.Hex(t.busy),
+		attention:         s.Hex(t.attention),
+		danger:            s.Hex(t.danger),
+		blue:              s.Hex(t.pal[4]),
+		magenta:           s.Hex(t.pal[5]),
+		panel:             s.Hex(t.card),
 		panelBorder:       text.Alpha(0.12),
 	}
 	if t.dark {
 		k.hover, k.pressed = second.Alpha(0.12), second.Alpha(0.22)
-		k.tileRim = ui.RGBA(255, 255, 255, 0.22)
-		k.shadow, k.backdrop = ui.RGBA(0, 0, 0, 0.6), ui.RGBA(0, 0, 0, 0.45)
+		k.tileRim = s.RGBA(255, 255, 255, 0.22)
+		k.shadow, k.backdrop = s.RGBA(0, 0, 0, 0.6), s.RGBA(0, 0, 0, 0.45)
 	} else {
 		k.hover, k.pressed = second.Alpha(0.08), second.Alpha(0.16)
-		k.tileRim = ui.RGBA(255, 255, 255, 0.95)
-		k.shadow, k.backdrop = ui.RGBA(13, 11, 20, 0.14), ui.RGBA(13, 11, 20, 0.12)
+		k.tileRim = s.RGBA(255, 255, 255, 0.95)
+		k.shadow, k.backdrop = s.RGBA(13, 11, 20, 0.14), s.RGBA(13, 11, 20, 0.12)
 	}
 	return k
 }
@@ -171,15 +171,15 @@ func (t *theme) colors() *colors {
 // text under them in onAccent.
 func (t *theme) terminal() *terminal.Theme {
 	th := &terminal.Theme{
-		Foreground:    ui.Hex(t.text),
-		Background:    ui.Hex(t.card),
-		Cursor:        ui.Hex(t.accent),
-		CursorText:    ui.Hex(t.onAccent),
-		Selection:     ui.Hex(t.accent),
-		SelectionText: ui.Hex(t.onAccent),
+		Foreground:    s.Hex(t.text),
+		Background:    s.Hex(t.card),
+		Cursor:        s.Hex(t.accent),
+		CursorText:    s.Hex(t.onAccent),
+		Selection:     s.Hex(t.accent),
+		SelectionText: s.Hex(t.onAccent),
 	}
 	for i, c := range t.pal {
-		th.Palette[i] = ui.Hex(c)
+		th.Palette[i] = s.Hex(c)
 	}
 	return th
 }

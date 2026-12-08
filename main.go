@@ -174,7 +174,12 @@ func (a *App) saveNow() {
 // connection, for the next window.
 func (a *App) reset() {
 	a.tabs, a.active, a.focusReq = nil, 0, nil
-	a.paletteOpen, a.hostOpen, a.settingsOpen, a.renaming = false, false, false, nil
+	a.renaming = nil
+	// The next window's view makes the signals anew, and takes the posts.
+	a.postMu.Lock()
+	a.ctx = nil
+	a.postMu.Unlock()
+	a.rev, a.dragging = nil, nil
 	a.saveDue, a.quitting, a.lastSnapshot, a.title = false, false, "", ""
 }
 

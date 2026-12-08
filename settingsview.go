@@ -5,40 +5,45 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // settingsButton draws the gear of the title bar, and below it, while it
 // is open, the settings panel. Every change shows at once in every pane
 // and is kept in settings.json.
-func (a *App) settingsButton(c *ui.Context, k *colors) {
-	gear := iconButton(c, k, "configure", "Settings", 30, 16).Tooltip(tip("Settings", &cmdSettings))
-	if a.settingsOpen {
-		gear.Background(k.hover)
-	}
-	if gear.Clicked() {
-		a.settingsOpen = !a.settingsOpen
-	}
-	was := a.settingsOpen
-	_, winH := c.Size()
-	ui.PopoverBase(c, gear, &a.settingsOpen, func(panel ui.Element) {
-		panel.AttachTo(gear, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(8, 0, 0, 0).
-			Width(360).Radius(8).Background(k.panel).Border(1, k.panelBorder).Clip().
-			Shadow(0, 12, 32, 0, k.shadow).Role(ui.RoleDialog).Label("Settings")
-		// The panel scrolls in a window too low for all of it.
-		ui.Scroll(c).MaxHeight(max(winH-titleH-24, 200)).Padding(14).Gap(14).Children(func() {
-			a.settingsPanel(c, k)
-		})
-	})
-	// The focus goes back to the pane the panel took it from.
-	if was && !a.settingsOpen {
-		a.fontOpen = ""
-		if t := a.tab(); t != nil {
-			a.focusReq = t.Focus
+func (a *App) settingsButton() {
+	a.init()
+	c := ui.Current()
+	gear := a.iconButton("configure", "Settings", 30, 16).Tooltip(tip("Settings", &cmdSettings))
+	gear.Style(s.Dynamic(func() s.Attr {
+		if a.settingsOpen.Get() {
+			return s.Background(a.k().hover)
 		}
-	}
+		return s.Of()
+	}))
+	gear.OnClick(func() { a.settingsOpen.Set(!a.settingsOpen.Peek()) })
+	ui.PopoverBase(gear, a.settingsOpen, func(panel ui.Element) {
+		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+			k := a.k()
+			return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadow}))
+		})).Role(ui.RoleDialog).Label("Settings")
+		// The panel scrolls in a window too low for all of it.
+		ui.ScrollView().Style(s.Padding(14), s.Gap(14), s.MaxHeight(func() s.Length {
+			return s.Px(max(c.Size().Get().Height-titleH-24, 200))
+		})).Children(a.settingsPanel)
+	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 8})
+	// The focus goes back to the pane the panel took it from.
+	ui.Watch(a.settingsOpen.Get, func(open, was bool) {
+		if was && !open {
+			a.fontOpen = ""
+			if t := a.tab(); t != nil {
+				a.focusReq = t.Focus
+			}
+			a.touch()
+		}
+	})
 }
 
 // lineSpacings are the rows' heights the panel offers.
@@ -50,385 +55,463 @@ var lineSpacings = []struct {
 // settingsTabs are the panel's sections.
 var settingsTabs = []struct{ id, label string }{{"look", "Look"}, {"panes", "Panes"}, {"text", "Text"}, {"general", "General"}}
 
-func (a *App) settingsPanel(c *ui.Context, k *colors) {
-	if a.settingsTab == "" {
-		a.settingsTab = "look"
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Settings").FontSize(14).FontWeight(700).TextColor(k.text).Grow(1)
-		at := 0
+func (a *App) settingsPanel() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("Settings").Style(s.FontSize(14), s.FontWeight(700), s.Grow(1), a.textColor())
 		labels := make([]string, len(settingsTabs))
-		for i, s := range settingsTabs {
-			labels[i] = s.label
-			if s.id == a.settingsTab {
-				at = i
-			}
+		for i, t := range settingsTabs {
+			labels[i] = t.label
 		}
-		if i, ok := tabRow(c, k, "Sections", labels, at); ok {
+		a.optionRow("Sections", labels, func() int {
+			a.watch()
+			for i, t := range settingsTabs {
+				if t.id == a.settingsTab {
+					return i
+				}
+			}
+			return 0
+		}, func(i int) {
 			a.settingsTab = settingsTabs[i].id
 			a.fontOpen = ""
+			a.touch()
+		}, 26, 12, false)
+	})
+	ui.DynamicOn(func() string { a.watch(); return a.settingsTab }, func(tab string) {
+		switch tab {
+		case "panes":
+			a.paneSettings()
+		case "text":
+			a.textSettings()
+		case "general":
+			a.toggleRow("Done notifications", "When a long command finishes in the background",
+				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
+		default:
+			a.themeSettings()
+			a.separator()
+			a.backgroundSettings()
+			a.separator()
+			a.motionSettings()
 		}
 	})
-	switch a.settingsTab {
-	case "panes":
-		a.paneSettings(c, k)
-	case "text":
-		a.textSettings(c, k)
-	case "general":
-		if toggleRow(c, k, "Done notifications", "When a long command finishes in the background", !prefs.NoNotify) {
-			a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify })
-		}
-	default:
-		a.themeSettings(c, k)
-		ui.Box(c).Height(1).Background(k.sep)
-		a.backgroundSettings(c, k)
-		ui.Box(c).Height(1).Background(k.sep)
-		a.motionSettings(c, k)
-	}
-	ui.Box(c).Height(1).Background(k.sep)
-	ui.Text(c, "Saved in "+tildePath(settingsPath())).FontSize(11).TextColor(k.textFaint).
-		SingleLine().Ellipsis("…").MinWidth(0)
+	a.separator()
+	ui.Text("Saved in "+tildePath(settingsPath())).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), a.faintColor())
 }
+
+// separator is a hairline between the panel's groups.
+func (a *App) separator() {
+	ui.Box().Style(s.Height(1), s.Background(func() s.Color { return a.k().sep }))
+}
+
+// textColor, mutedColor and faintColor color text as the theme does.
+func (a *App) textColor() s.Attr  { return s.TextColor(func() s.Color { return a.k().text }) }
+func (a *App) mutedColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textMuted }) }
+func (a *App) faintColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textFaint }) }
 
 // themeSettings draws the themes, three to a row, and the choice to
 // follow the system's appearance with a dark and a light one.
-func (a *App) themeSettings(c *ui.Context, k *colors) {
-	dark := c.Theme().Dark
-	shown := prefs.themeFor(dark)
-	ui.Column(c).Gap(8).Children(func() {
-		ui.Text(c, "Theme").FontSize(12.5).TextColor(k.text)
+func (a *App) themeSettings() {
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Text("Theme").Style(s.FontSize(12.5), a.textColor())
 		for row := 0; row < len(themes); row += 3 {
-			ui.Row(c.Key(row)).Gap(8).Role(ui.RoleRadioGroup).Label("Theme").Children(func() {
+			ui.Row().Style(s.Gap(8)).Role(ui.RoleRadioGroup).Label("Theme").Children(func() {
 				for _, t := range themes[row:min(row+3, len(themes))] {
-					on := t == shown
-					// Following the system, the theme of the other side
-					// is marked too, in a dashed rim.
-					paired := prefs.FollowSystem && !on && prefs.themeFor(!dark) == t
-					if themeCard(c, k, t, on, paired).Clicked() && !on {
-						a.pickTheme(t)
-					}
+					a.themeCard(t)
 				}
 			})
 		}
-		hint := shown.mood
-		if prefs.FollowSystem {
+		ui.Text(func() string {
+			a.watch()
+			dark := a.dark()
+			shown := prefs.themeFor(dark)
+			if !prefs.FollowSystem {
+				return shown.mood
+			}
 			side := map[bool]string{true: "dark", false: "light"}
-			hint = fmt.Sprintf("The system is %s now, so %s; %s while it is %s. A theme you click takes its side.",
+			return fmt.Sprintf("The system is %s now, so %s; %s while it is %s. A theme you click takes its side.",
 				side[dark], shown.name, prefs.themeFor(!dark).name, side[!dark])
-		}
-		ui.Text(c, hint).FontSize(11.5).TextColor(k.textFaint)
+		}).Style(s.FontSize(11.5), a.faintColor())
 	})
-	if toggleRow(c, k, "Match system appearance", "A dark theme while the system is dark, a light one while it is light", prefs.FollowSystem) {
-		a.toggleFollowSystem(dark)
-	}
+	a.toggleRow("Match system appearance", "A dark theme while the system is dark, a light one while it is light",
+		func() bool { return prefs.FollowSystem }, func() { a.toggleFollowSystem(a.dark()) })
 }
 
 // themeCard draws a theme's card: a little window in its colors over its
 // name, in the selection while it is the theme shown.
-func themeCard(c *ui.Context, k *colors, t *theme, on, paired bool) ui.Element {
+func (a *App) themeCard(t *theme) {
 	tk := themeColors[t.id]
-	card := ui.Column(c.Key(t.id)).Grow(1).Basis(0).MinWidth(0).Radius(8).Clip().Cursor(ui.CursorPointer).
-		Role(ui.RoleRadio).Label(t.name).Checked(on)
-	switch {
-	case on:
-		card.Border(1, k.selEdge).Background(k.selFill)
-	case paired:
-		card.Border(1, k.selEdge).BorderStyle(ui.BorderDashed)
-	case card.Hovered():
-		card.Border(1, k.cardBorderFocused).Background(k.hover)
-	default:
-		card.Border(1, k.sep)
-	}
-	card.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+	on := func() bool { a.watch(); return prefs.themeFor(a.dark()) == t }
+	// Following the system, the theme of the other side is marked too, in
+	// a dashed rim.
+	paired := func() bool { a.watch(); return prefs.FollowSystem && !on() && prefs.themeFor(!a.dark()) == t }
+	card := ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Radius(8), s.Overflow(s.Clip), s.Cursor(s.CursorPointer),
+		s.BorderWidth(1), buttonFade, s.Dynamic(func() s.Attr {
+			k := a.k()
+			switch {
+			case on():
+				return s.Of(s.BorderColor(k.selEdge), s.Background(k.selFill))
+			case paired():
+				return s.Of(s.BorderColor(k.selEdge), s.BorderStyle(s.Dashed))
+			}
+			return s.Of(s.BorderColor(k.sep), s.Hover(s.BorderColor(k.cardBorderFocused), s.Background(k.hover)))
+		})).Role(ui.RoleRadio).Label(t.name).Checked(on)
+	card.OnClick(func() {
+		if !on() {
+			a.pickTheme(t)
+		}
+	})
 	card.Children(func() {
-		ui.Box(c).Height(46).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(s.Height(46)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(r, tk.bg, 0)
 			in := ui.Rect{X: r.X + 6, Y: r.Y + 6, W: r.W - 12, H: r.H - 12}
 			p.Fill(in, tk.cardBorderFocused, 4)
 			p.Fill(ui.Rect{X: in.X + 1, Y: in.Y + 1, W: in.W - 2, H: in.H - 2}, tk.card, 3)
 			x, w := in.X+7, in.W-14
 			for i, bar := range []struct {
-				c ui.Color
+				c s.Color
 				w float32
-			}{{tk.accent, 0.7}, {ui.Hex(t.second), 0.46}, {tk.text.Alpha(0.45), 0.84}} {
+			}{{tk.accent, 0.7}, {s.Hex(t.second), 0.46}, {tk.text.Alpha(0.45), 0.84}} {
 				p.Fill(ui.Rect{X: x, Y: in.Y + 6 + float32(i)*7, W: w * bar.w, H: 3}, bar.c, 1.5)
 			}
 		})
-		ui.Row(c).Padding(6, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			name := ui.Text(c, t.name).FontSize(12).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if on {
-				name.FontWeight(600)
-				ui.Box(c).Size(6, 6).Radius(3).Background(k.accent).Shrink(0)
-			}
+		ui.Row().Style(s.Padding(6, 8), s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(t.name).Style(s.FontSize(12), s.SingleLine(true), s.Grow(1), s.MinWidth(0), a.textColor(),
+				s.FontWeight(func() s.Weight {
+					if on() {
+						return s.Semibold
+					}
+					return s.Regular
+				}))
+			ui.Show(on, func() {
+				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true), s.Background(func() s.Color { return a.k().accent }))
+			})
 		})
 	})
-	return card
 }
 
 // backgroundSettings draws the background: none, Lex's patterns or the
 // user's own picture, as thumbnails, the button choosing a picture, and
 // while there is a background, the panes' opacity over it, how dim and
 // how blurred it is, and for a picture, its fit.
-func (a *App) backgroundSettings(c *ui.Context, k *colors) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "Background").FontSize(12.5).TextColor(k.text).Grow(1)
-		if textButton(c, k, "Choose Image…").Clicked() {
-			a.chooseBackground()
-		}
+func (a *App) backgroundSettings() {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text("Background").Style(s.FontSize(12.5), s.Grow(1), a.textColor())
+		a.textButton("Choose Image…").OnClick(a.chooseBackground)
 	})
-	pat, isPattern := patternOf(prefs.Background)
-	ui.Row(c).Gap(6).Wrap().Role(ui.RoleRadioGroup).Label("Background").Children(func() {
-		if bgThumb(c, k, "none", "None", nil, prefs.Background == "").Clicked() {
-			a.setBackground("")
-		}
-		for _, p := range patterns {
-			if bgThumb(c, k, p.id, p.name, a.patternThumb(p), isPattern && pat.id == p.id).Clicked() {
-				a.setBackground(patternPrefix + p.id)
+	type thumb struct{ id, name, value string }
+	ui.Row().Style(s.Gap(6), s.Wrap(true)).Role(ui.RoleRadioGroup).Label("Background").Children(func() {
+		ui.For(func() []thumb {
+			a.watch()
+			list := []thumb{{"none", "None", ""}}
+			for _, p := range patterns {
+				list = append(list, thumb{p.id, p.name, patternPrefix + p.id})
 			}
-		}
-		if own := prefs.CustomBackground; own != "" {
-			if bgThumb(c, k, "own", filepath.Base(own), a.customThumb(own), prefs.Background == own).Clicked() {
-				a.setBackground(own)
+			if own := prefs.CustomBackground; own != "" {
+				list = append(list, thumb{"own:" + own, filepath.Base(own), own})
 			}
-		}
-	})
-	switch {
-	case prefs.Background == "":
-		ui.Text(c, "A pattern of Lex's, or an image of yours, behind the title bar and the panes, which turn translucent over it.").
-			FontSize(11.5).TextColor(k.textFaint)
-		return
-	case isPattern:
-		ui.Text(c, pat.name+", drawn by Lex").FontSize(11.5).TextColor(k.textFaint)
-	default:
-		bg := a.background()
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, filepath.Base(prefs.Background)).FontSize(11.5).TextColor(k.text).SingleLine().Ellipsis("…").
-				MinWidth(0).Shrink(1).Tooltip(prefs.Background)
-			switch {
-			case bg == nil:
-				ui.Text(c, "Loading…").FontSize(11.5).TextColor(k.textFaint).Shrink(0)
-			case bg.err != "":
-				ui.Text(c, bg.err).FontSize(11.5).TextColor(k.danger).Shrink(0)
-			default:
-				ui.Text(c, fmt.Sprintf("%d × %d", bg.w, bg.h)).FontSize(11.5).TextColor(k.textFaint).Shrink(0)
+			return list
+		}, func(t thumb) string { return t.id }, func(t thumb) {
+			pic := func() *ui.Bitmap {
+				if t.id == "none" {
+					return nil
+				}
+				if p, ok := patternOf(t.value); ok {
+					return a.patternThumb(p)
+				}
+				return a.customThumb(t.value)
 			}
+			a.bgThumb(t.id, t.name, pic, func() bool { a.watch(); return prefs.Background == t.value }).
+				OnClick(func() { a.setBackground(t.value) })
 		})
-		fits := []string{"fill", "fit", "tile", "center"}
-		at := 0
+	})
+	// What the background is: a pattern, a picture and its fit, or none.
+	ui.DynamicOn(func() string {
+		a.watch()
+		if _, ok := patternOf(prefs.Background); ok || prefs.Background == "" {
+			return prefs.Background
+		}
+		return "file"
+	}, func(kind string) {
+		switch pat, isPattern := patternOf(kind); {
+		case kind == "":
+			ui.Text("A pattern of Lex's, or an image of yours, behind the title bar and the panes, which turn translucent over it.").
+				Style(s.FontSize(11.5), a.faintColor())
+		case isPattern:
+			ui.Text(pat.name+", drawn by Lex").Style(s.FontSize(11.5), a.faintColor())
+		default:
+			a.pictureSettings()
+		}
+	})
+	ui.Show(func() bool { a.watch(); return prefs.Background != "" }, func() {
+		a.sliderRow("Pane opacity", func() string { return fmt.Sprintf("%.0f %%", prefs.paneOpacity()*100) },
+			func() string { return "How much the panes hide the image" },
+			prefs.paneOpacity, func(v float32) { a.changeLook(func(s *settings) { s.PaneOpacity = v }) }, 0.3, 1)
+		dark := func() bool { a.watch(); return a.dark() }
+		a.sliderRow(func() string {
+			if dark() {
+				return "Dim image"
+			}
+			return "Fade image"
+		}, func() string { return fmt.Sprintf("%.0f %%", prefs.backgroundDim()*100) },
+			func() string {
+				if dark() {
+					return "Darkens the image, so that text stays readable"
+				}
+				return "Lightens the image toward the theme"
+			},
+			prefs.backgroundDim, func(v float32) { a.changeLook(func(s *settings) { s.BackgroundDim = v }) }, 0, 0.8)
+		a.sliderRow("Blur", func() string { return fmt.Sprintf("%d px", prefs.backgroundBlur()) },
+			func() string { return "Softens a busy image" },
+			func() float32 { return float32(prefs.backgroundBlur()) },
+			func(v float32) { a.changeLook(func(s *settings) { s.BackgroundBlur = float32(int(v + 0.5)) }) }, 0, 24)
+	})
+}
+
+// pictureSettings tells of the user's picture, and offers its fits.
+func (a *App) pictureSettings() {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(func() string { a.watch(); return filepath.Base(prefs.Background) }).
+			Style(s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), a.textColor()).
+			Tooltip(func() string { a.watch(); return prefs.Background })
+		ui.Text(func() string {
+			a.watch()
+			switch bg := a.background(); {
+			case bg == nil:
+				return "Loading…"
+			case bg.err != "":
+				return bg.err
+			default:
+				return fmt.Sprintf("%d × %d", bg.w, bg.h)
+			}
+		}).Style(s.FontSize(11.5), s.NoShrink(true), s.TextColor(func() s.Color {
+			k := a.k()
+			if bg := a.background(); bg != nil && bg.err != "" {
+				return k.danger
+			}
+			return k.textFaint
+		}))
+	})
+	fits := []string{"fill", "fit", "tile", "center"}
+	a.segmented("Fit", []string{"Fill", "Fit", "Tile", "Center"}, func() int {
+		a.watch()
 		for i, f := range fits {
 			if prefs.BackgroundFit == f {
-				at = i
+				return i
 			}
 		}
-		if i, ok := segmented(c, k, "Fit", []string{"Fill", "Fit", "Tile", "Center"}, at); ok {
-			a.changeLook(func(s *settings) { s.BackgroundFit = fits[i] })
-		}
-	}
-	op := prefs.paneOpacity()
-	if v, ok := sliderRow(c, k, "Pane opacity", fmt.Sprintf("%.0f %%", op*100), "How much the panes hide the image", op, 0.3, 1); ok {
-		a.changeLook(func(s *settings) { s.PaneOpacity = v })
-	}
-	label, hint := "Dim image", "Darkens the image, so that text stays readable"
-	if !c.Theme().Dark {
-		label, hint = "Fade image", "Lightens the image toward the theme"
-	}
-	dim := prefs.backgroundDim()
-	if v, ok := sliderRow(c, k, label, fmt.Sprintf("%.0f %%", dim*100), hint, dim, 0, 0.8); ok {
-		a.changeLook(func(s *settings) { s.BackgroundDim = v })
-	}
-	blur := float32(prefs.backgroundBlur())
-	if v, ok := sliderRow(c, k, "Blur", fmt.Sprintf("%.0f px", blur), "Softens a busy image", blur, 0, 24); ok {
-		a.changeLook(func(s *settings) { s.BackgroundBlur = float32(int(v + 0.5)) })
-	}
+		return 0
+	}, func(i int) { a.changeLook(func(s *settings) { s.BackgroundFit = fits[i] }) })
 }
 
 // motionSettings draws the switch of the window's animations, off unless
 // asked for: panes and tabs moving into place.
-func (a *App) motionSettings(c *ui.Context, k *colors) {
-	ui.Text(c, "Motion").FontSize(12.5).TextColor(k.text)
-	if toggleRow(c, k, "Animate panes and tabs", "Panes glide into place as they split, close and zoom, and tabs slide in and out", prefs.Animate) {
-		a.changeLook(func(s *settings) { s.Animate = !s.Animate })
-	}
-	if toggleRow(c, k, "Scenes in theme colors", "Animation panes paint their places in the colors of the theme. Off, each keeps its own.", !prefs.NaturalScenes) {
-		a.changeLook(func(s *settings) { s.NaturalScenes = !s.NaturalScenes })
-	}
-	if prefs.Animate && c.Preferences().ReduceMotion {
-		ui.Text(c, "The system asks for less motion, so Lex keeps still: what comes and goes fades.").
-			FontSize(11.5).TextColor(k.textFaint)
-	}
+func (a *App) motionSettings() {
+	c := ui.Current()
+	ui.Text("Motion").Style(s.FontSize(12.5), a.textColor())
+	a.toggleRow("Animate panes and tabs", "Panes glide into place as they split, close and zoom, and tabs slide in and out",
+		func() bool { return prefs.Animate }, func() { a.changeLook(func(s *settings) { s.Animate = !s.Animate }) })
+	a.toggleRow("Scenes in theme colors", "Animation panes paint their places in the colors of the theme. Off, each keeps its own.",
+		func() bool { return !prefs.NaturalScenes }, func() { a.changeLook(func(s *settings) { s.NaturalScenes = !s.NaturalScenes }) })
+	ui.Show(func() bool { a.watch(); return prefs.Animate && c.Preferences().ReduceMotion }, func() {
+		ui.Text("The system asks for less motion, so Lex keeps still: what comes and goes fades.").
+			Style(s.FontSize(11.5), a.faintColor())
+	})
 }
 
 // paneSettings draws the pane tints: the switch of them all, how
 // strongly they show, and the switch of each kind, in its color.
-func (a *App) paneSettings(c *ui.Context, k *colors) {
-	if toggleRow(c, k, "Tint panes by program", "Color panes by what runs in them, as a remote or a root shell. Off, every pane looks the same.", !prefs.NoPaneTints) {
-		a.changeLook(func(s *settings) { s.NoPaneTints = !s.NoPaneTints })
-	}
-	on := !prefs.NoPaneTints
-	body := ui.Column(c).Gap(14)
-	if !on {
-		// The choices keep their places, faded, while tints are off.
-		body.Opacity(0.45)
-	}
+func (a *App) paneSettings() {
+	a.toggleRow("Tint panes by program", "Color panes by what runs in them, as a remote or a root shell. Off, every pane looks the same.",
+		func() bool { return !prefs.NoPaneTints }, func() { a.changeLook(func(s *settings) { s.NoPaneTints = !s.NoPaneTints }) })
+	on := func() bool { a.watch(); return !prefs.NoPaneTints }
+	// The choices keep their places, faded, while tints are off.
+	body := ui.Column().Style(s.Gap(14), s.Opacity(func() float64 {
+		if on() {
+			return 1
+		}
+		return 0.45
+	}))
 	body.Children(func() {
-		at := 0
 		labels := make([]string, len(tintStrengths))
-		for i, s := range tintStrengths {
-			labels[i] = s.label
-			if s.id == prefs.paneTintStrength() {
-				at = i
+		for i, t := range tintStrengths {
+			labels[i] = t.label
+		}
+		at := func() int {
+			a.watch()
+			for i, t := range tintStrengths {
+				if t.id == prefs.paneTintStrength() {
+					return i
+				}
 			}
+			return 0
 		}
-		if i, ok := segmented(c, k, "Strength", labels, at); ok && on {
-			a.changeLook(func(s *settings) { s.PaneTint = tintStrengths[i].id })
-		}
-		ui.Text(c, tintStrengths[at].hint).FontSize(11.5).TextColor(k.textFaint).Margin(-8, 0, 0, 0)
+		a.segmented("Strength", labels, at, func(i int) {
+			if on() {
+				a.changeLook(func(s *settings) { s.PaneTint = tintStrengths[i].id })
+			}
+		})
+		ui.Text(func() string { return tintStrengths[at()].hint }).Style(s.FontSize(11.5), s.Margin(-8, 0, 0, 0), a.faintColor())
 		for _, tk := range tintKinds {
-			ui.Row(c.Key("tint-" + tk.id)).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(10, 10).Radius(5).Background(tintColor(k, tk.id)).Shrink(0)
-				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-					if toggleRow(c, k, tk.label, tk.hint, prefs.tintOn(tk.id)) && on {
-						a.changeLook(func(s *settings) { s.toggleTint(tk.id) })
-					}
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.NoShrink(true),
+					s.Background(func() s.Color { return tintColor(a.k(), tk.id) }))
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+					a.toggleRow(tk.label, tk.hint, func() bool { return prefs.tintOn(tk.id) }, func() {
+						if on() {
+							a.changeLook(func(s *settings) { s.toggleTint(tk.id) })
+						}
+					})
 				})
 			})
 		}
-		ui.Text(c, "A pane takes its tint while the program runs, and loses it once the program ends. The colors are the theme's.").
-			FontSize(11.5).TextColor(k.textFaint)
+		ui.Text("A pane takes its tint while the program runs, and loses it once the program ends. The colors are the theme's.").
+			Style(s.FontSize(11.5), a.faintColor())
 	})
 }
 
 // textSettings draws the fonts, the text's size, the rows' height, the
 // cursor and the ligatures.
-func (a *App) textSettings(c *ui.Context, k *colors) {
-	a.fontPicker(c, k, "term", "Terminal font")
-	a.fontPicker(c, k, "ui", "Interface font")
+func (a *App) textSettings() {
+	a.fontPicker("term", "Terminal font")
+	a.fontPicker("ui", "Interface font")
 
 	// Text size: smaller, the size, bigger, and back to the default.
-	settingRow(c, k, "Text size", func() {
-		if iconButton(c, k, "list-remove", "Smaller Text", 26, 16).Tooltip(tip("Smaller Text", &cmdSmaller)).Clicked() {
-			a.setFontSize(prefs.FontSize - 1)
-		}
-		ui.Text(c, fmt.Sprintf("%g", prefs.FontSize)).FontSize(13).FontWeight(600).TextColor(k.text).
-			Width(38).TextAlign(ui.Center)
-		if iconButton(c, k, "list-add", "Bigger Text", 26, 16).Tooltip(tip("Bigger Text", &cmdBigger)).Clicked() {
-			a.setFontSize(prefs.FontSize + 1)
-		}
-		reset := ui.Text(c, "Reset").FontSize(12).Padding(3, 7).Radius(4).Margin(0, 0, 0, 4).Role(ui.RoleButton)
-		if prefs.FontSize == defaultFontSize {
-			reset.TextColor(k.textFaint.Alpha(0.5))
-		} else {
-			reset.TextColor(k.textMuted).Cursor(ui.CursorPointer)
-			if reset.Hovered() {
-				reset.Background(k.hover)
+	a.settingRow("Text size", func() {
+		a.iconButton("list-remove", "Smaller Text", 26, 16).Tooltip(tip("Smaller Text", &cmdSmaller)).
+			OnClick(func() { a.setFontSize(prefs.FontSize - 1) })
+		ui.Text(func() string { a.watch(); return fmt.Sprintf("%g", prefs.FontSize) }).
+			Style(s.FontSize(13), s.FontWeight(600), s.Width(38), s.TextAlign(s.Center), a.textColor())
+		a.iconButton("list-add", "Bigger Text", 26, 16).Tooltip(tip("Bigger Text", &cmdBigger)).
+			OnClick(func() { a.setFontSize(prefs.FontSize + 1) })
+		changed := func() bool { a.watch(); return prefs.FontSize != defaultFontSize }
+		reset := ui.Text("Reset").Style(s.FontSize(12), s.Padding(3, 7), s.Radius(4), s.Margin(0, 0, 0, 4), s.Dynamic(func() s.Attr {
+			k := a.k()
+			if !changed() {
+				return s.TextColor(k.textFaint.Alpha(0.5))
 			}
-			if reset.Clicked() {
+			return s.Of(s.TextColor(k.textMuted), s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)))
+		})).Role(ui.RoleButton).Label("Reset")
+		reset.OnClick(func() {
+			if changed() {
 				a.setFontSize(defaultFontSize)
 			}
-		}
+		})
 	})
 
 	// Line spacing: the option nearest the rows' height.
-	at := 0
-	for i, s := range lineSpacings {
-		if abs32(s.height-prefs.lineHeight()) < abs32(lineSpacings[at].height-prefs.lineHeight()) {
-			at = i
-		}
-	}
 	labels := make([]string, len(lineSpacings))
-	for i, s := range lineSpacings {
-		labels[i] = s.label
+	for i, l := range lineSpacings {
+		labels[i] = l.label
 	}
-	if i, ok := segmented(c, k, "Line spacing", labels, at); ok {
-		a.changeSettings(func(s *settings) { s.LineHeight = lineSpacings[i].height })
-	}
+	a.segmented("Line spacing", labels, func() int {
+		a.watch()
+		at := 0
+		for i, l := range lineSpacings {
+			if abs32(l.height-prefs.lineHeight()) < abs32(lineSpacings[at].height-prefs.lineHeight()) {
+				at = i
+			}
+		}
+		return at
+	}, func(i int) { a.changeSettings(func(s *settings) { s.LineHeight = lineSpacings[i].height }) })
 
 	// The cursor: its shape, and whether it blinks.
 	shapes := []string{"block", "bar", "underline"}
-	at = int(prefs.cursorStyle())
-	if i, ok := segmented(c, k, "Cursor", []string{"Block", "Bar", "Underline"}, at); ok {
-		a.changeSettings(func(s *settings) { s.Cursor = shapes[i] })
-	}
-	if toggleRow(c, k, "Blinking cursor", "", !prefs.NoBlink) {
-		a.changeSettings(func(s *settings) { s.NoBlink = !s.NoBlink })
-	}
-	if toggleRow(c, k, "Ligatures", "The font's coding ligatures, as → ≠ ≥, where it has them", !prefs.NoLigatures) {
-		a.changeSettings(func(s *settings) { s.NoLigatures = !s.NoLigatures })
-	}
-	ui.Box(c).Height(1).Background(k.sep)
-	a.promptSettings(c, k)
+	a.segmented("Cursor", []string{"Block", "Bar", "Underline"}, func() int { a.watch(); return int(prefs.cursorStyle()) },
+		func(i int) { a.changeSettings(func(s *settings) { s.Cursor = shapes[i] }) })
+	a.toggleRow("Blinking cursor", "", func() bool { return !prefs.NoBlink },
+		func() { a.changeSettings(func(s *settings) { s.NoBlink = !s.NoBlink }) })
+	a.toggleRow("Ligatures", "The font's coding ligatures, as → ≠ ≥, where it has them", func() bool { return !prefs.NoLigatures },
+		func() { a.changeSettings(func(s *settings) { s.NoLigatures = !s.NoLigatures }) })
+	a.separator()
+	a.promptSettings()
 }
 
 // promptSettings draws the switch of the Oh My Posh prompt, and whether
 // Lex finds oh-my-posh.
-func (a *App) promptSettings(c *ui.Context, k *colors) {
-	if toggleRow(c, k, "Oh My Posh prompt", "New panes style the prompt in Lex's theme, two lines with the folder, the git branch and the time, after your shell's own configuration. Bash, zsh, fish and PowerShell; your files stay as they are.", prefs.OhMyPosh) {
-		a.changeLook(func(s *settings) { s.OhMyPosh = !s.OhMyPosh })
-		a.ompAsked = false
-	}
-	if !prefs.OhMyPosh {
-		return
-	}
-	if !a.ompAsked {
+func (a *App) promptSettings() {
+	a.toggleRow("Oh My Posh prompt", "New panes style the prompt in Lex's theme, two lines with the folder, the git branch and the time, after your shell's own configuration. Bash, zsh, fish and PowerShell; your files stay as they are.",
+		func() bool { return prefs.OhMyPosh }, func() {
+			a.changeLook(func(s *settings) { s.OhMyPosh = !s.OhMyPosh })
+			a.ompAsked = false
+		})
+	// Lex looks for oh-my-posh as the prompt is asked for.
+	ui.Watch(func() bool { a.watch(); return prefs.OhMyPosh && !a.ompAsked }, func(ask, _ bool) {
+		if !ask {
+			return
+		}
 		a.ompAsked = true
 		go func() {
 			path := findOhMyPosh()
-			a.laterService(func() { a.ompPath = path })
+			a.update(func() { a.ompPath = path })
 		}()
-	}
-	note, col := "Panes open now keep their prompt: new ones take it.", k.textFaint
-	if a.ompPath == "" {
-		note, col = "Lex does not find oh-my-posh. Install it (ohmyposh.dev): until a shell finds it on its PATH, the shell keeps its own prompt.", k.attention
-	}
-	ui.Text(c, note).FontSize(11.5).TextColor(col)
+	})
+	ui.Show(func() bool { a.watch(); return prefs.OhMyPosh }, func() {
+		missing := func() bool { a.watch(); return a.ompPath == "" }
+		ui.Text(func() string {
+			if missing() {
+				return "Lex does not find oh-my-posh. Install it (ohmyposh.dev): until a shell finds it on its PATH, the shell keeps its own prompt."
+			}
+			return "Panes open now keep their prompt: new ones take it."
+		}).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+			k := a.k()
+			if missing() {
+				return k.attention
+			}
+			return k.textFaint
+		}))
+	})
 }
 
 // fontPicker draws the font of the terminals ("term") or of the rest of
 // the window ("ui"): a button with its name in its face, which opens the
 // list of the system's fonts under it.
-func (a *App) fontPicker(c *ui.Context, k *colors, which, label string) {
-	current, shown, tag := prefs.Font, prefs.Font, "Installed"
-	if which == "ui" {
-		current, shown = prefs.UIFont, prefs.UIFont
-	}
-	if shown == "" || shown == builtinFont && which == "term" {
-		shown, tag = builtinFont, "Built in"
+func (a *App) fontPicker(which, label string) {
+	font := func() (current, shown, tag string) {
+		a.watch()
+		current, shown, tag = prefs.Font, prefs.Font, "Installed"
 		if which == "ui" {
-			shown, tag = "System", "Default"
+			current, shown = prefs.UIFont, prefs.UIFont
 		}
-	}
-	open := a.fontOpen == which
-	ui.Column(c.Key("font-" + which)).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(k.text)
-		b := ui.Row(c).Height(32).Padding(0, 10).Gap(8).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).
-			Role(ui.RoleComboBox).Label(label).Checked(open)
-		switch {
-		case open:
-			b.Border(1, k.selEdge)
-		case b.Hovered():
-			b.Border(1, k.cardBorderFocused).Background(k.hover)
-		default:
-			b.Border(1, k.sep)
-		}
-		b.Children(func() {
-			name := ui.Text(c, shown).FontSize(13).TextColor(k.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			if which == "term" || current != "" {
-				name.Font(shown)
+		if shown == "" || shown == builtinFont && which == "term" {
+			shown, tag = builtinFont, "Built in"
+			if which == "ui" {
+				shown, tag = "System", "Default"
 			}
-			ui.Text(c, tag).FontSize(11).TextColor(k.textFaint).Shrink(0)
-			chevron(c, k, open)
+		}
+		return
+	}
+	open := func() bool { a.watch(); return a.fontOpen == which }
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12.5), a.textColor())
+		b := ui.Row().Style(s.Height(32), s.Padding(0, 10), s.Gap(8), s.Align(s.Center), s.Radius(6), s.Cursor(s.CursorPointer),
+			s.BorderWidth(1), s.Dynamic(func() s.Attr {
+				k := a.k()
+				if open() {
+					return s.BorderColor(k.selEdge)
+				}
+				return s.Of(s.BorderColor(k.sep), s.Hover(s.BorderColor(k.cardBorderFocused), s.Background(k.hover)))
+			})).Role(ui.RoleComboBox).Label(label).Checked(open)
+		b.Children(func() {
+			ui.Text(func() string { _, shown, _ := font(); return shown }).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0),
+				s.SingleLine(true), a.textColor(), s.Dynamic(func() s.Attr {
+					if current, shown, _ := font(); which == "term" || current != "" {
+						return s.Font(shown)
+					}
+					return s.Of()
+				}))
+			ui.Text(func() string { _, _, tag := font(); return tag }).Style(s.FontSize(11), s.NoShrink(true), a.faintColor())
+			a.chevron(open)
 		})
-		if b.Clicked() {
-			if open {
+		b.OnClick(func() {
+			if open() {
 				a.fontOpen = ""
 			} else {
-				a.fontOpen, a.fontQuery = which, ""
+				a.fontOpen = which
+				a.fontQuery.Set("")
 				a.askFonts()
 			}
-		}
-		if open {
-			a.fontList(c, k, which, current)
-		}
+			a.touch()
+		})
+		ui.Show(open, func() { a.fontList(which) })
 	})
 }
 
@@ -442,82 +525,99 @@ type fontEntry struct {
 // fontList lists the system's fonts, which a search narrows: the
 // monospaced ones for the terminals, unless asked for all, and all of them,
 // and the system's own, for the window.
-func (a *App) fontList(c *ui.Context, k *colors, which, current string) {
-	ui.Column(c).Radius(6).Border(1, k.sep).Clip().Children(func() {
-		ui.TextInput(c, &a.fontQuery).Placeholder("Search fonts").Height(28).FontSize(12.5).Margin(6, 6, 2, 6).AutoFocus().
-			Label("Search fonts")
-		if a.fonts == nil {
-			ui.Text(c, "Looking for the system's fonts…").FontSize(12).TextColor(k.textFaint).Padding(8, 10)
-			return
-		}
-		q := strings.ToLower(strings.TrimSpace(a.fontQuery))
-		var list []fontEntry
-		if which == "ui" && strings.Contains("system", q) {
-			list = append(list, fontEntry{"System", "", "Default", current == ""})
-		}
-		for _, f := range a.fonts {
-			if which == "term" && !f.Monospaced && !a.fontAll || q != "" && !strings.Contains(strings.ToLower(f.Name), q) {
-				continue
-			}
-			if f.Name == symbolsFont {
-				continue // icons only, which every font falls back on
-			}
-			e := fontEntry{name: f.Name, value: f.Name}
-			switch {
-			case f.Name == builtinFont:
-				e.tag = "Built in"
-			case which == "term" && !f.Monospaced:
-				e.tag = "Proportional"
-			}
-			if which == "term" && f.Name == builtinFont {
-				e.value = ""
-			}
-			e.on = e.value == current
-			list = append(list, e)
-		}
-		count := fmt.Sprintf("%d fonts", len(list))
-		if which == "term" && !a.fontAll {
-			count = fmt.Sprintf("%d monospaced fonts", len(list))
-		}
-		ui.Text(c, count).FontSize(11).TextColor(k.textFaint).Padding(4, 10, 2, 10)
-		// So many rows, each in its own face, would cost more than they
-		// help: a search finds the others.
-		const most = 300
-		ui.Scroll(c).MaxHeight(208).Padding(2, 4, 4, 4).Gap(1).Role(ui.RoleList).Label("Fonts").Children(func() {
-			for _, e := range list[:min(len(list), most)] {
-				row := ui.Row(c.Key(e.name)).Height(28).Padding(0, 8).Gap(8).AlignItems(ui.Center).Radius(4).Shrink(0).
-					Cursor(ui.CursorPointer).Role(ui.RoleListItem).Label(e.name).Selected(e.on)
-				if e.on {
-					row.Background(k.selFill).Border(1, k.selEdge)
-				} else if row.Hovered() {
-					row.Background(k.hover)
+func (a *App) fontList(which string) {
+	ui.Column().Style(s.Radius(6), s.BorderWidth(1), s.Overflow(s.Clip), s.BorderColor(func() s.Color { return a.k().sep })).Children(func() {
+		ui.TextInput(a.fontQuery).Placeholder("Search fonts").AutoFocus().Label("Search fonts").
+			Style(s.Height(28), s.FontSize(12.5), s.Margin(6, 6, 2, 6))
+		ui.Show(func() bool { a.watch(); return a.fonts == nil }, func() {
+			ui.Text("Looking for the system's fonts…").Style(s.FontSize(12), s.Padding(8, 10), a.faintColor())
+		}, func() {
+			// So many rows, each in its own face, would cost more than
+			// they help: a search finds the others.
+			const most = 300
+			list := ui.NewMemoFunc(func() []fontEntry {
+				a.watch()
+				list := a.fontEntries(which, a.fontQuery.Get())
+				return list[:min(len(list), most)]
+			}, nil)
+			count := func() string {
+				a.watch()
+				n := len(a.fontEntries(which, a.fontQuery.Get()))
+				if which == "term" && !a.fontAll {
+					return fmt.Sprintf("%d monospaced fonts", n)
 				}
-				row.Children(func() {
-					name := ui.Text(c, e.name).FontSize(13).TextColor(k.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					if e.value != "" || which == "term" {
-						name.Font(e.name)
-					}
-					if e.tag != "" {
-						ui.Text(c, e.tag).FontSize(10.5).TextColor(k.textFaint).Shrink(0)
-					}
+				return fmt.Sprintf("%d fonts", n)
+			}
+			ui.Text(count).Style(s.FontSize(11), s.Padding(4, 10, 2, 10), a.faintColor())
+			ui.ScrollView().Style(s.MaxHeight(208), s.Padding(2, 4, 4, 4), s.Gap(1)).Role(ui.RoleList).Label("Fonts").Children(func() {
+				ui.For(list, func(e fontEntry) string { return e.name }, func(e fontEntry) {
+					row := ui.Row().Style(s.Height(28), s.Padding(0, 8), s.Gap(8), s.Align(s.Center), s.Radius(4), s.NoShrink(true),
+						s.Cursor(s.CursorPointer), s.BorderWidth(1), s.Dynamic(func() s.Attr {
+							k := a.k()
+							if e.on {
+								return s.Of(s.Background(k.selFill), s.BorderColor(k.selEdge))
+							}
+							return s.Of(s.BorderColor(s.Transparent), s.Hover(s.Background(k.hover)))
+						})).Role(ui.RoleListItem).Label(e.name).Checked(e.on)
+					row.Children(func() {
+						name := ui.Text(e.name).Style(s.FontSize(13), s.Grow(1), s.MinWidth(0), s.SingleLine(true), a.textColor())
+						if e.value != "" || which == "term" {
+							name.Style(s.Font(e.name))
+						}
+						if e.tag != "" {
+							ui.Text(e.tag).Style(s.FontSize(10.5), s.NoShrink(true), a.faintColor())
+						}
+					})
+					row.OnClick(func() { a.pickFont(which, e.value) })
 				})
-				if row.Clicked() {
-					a.pickFont(which, e.value)
-				}
-			}
-			if len(list) == 0 {
-				ui.Text(c, "No font matches “"+a.fontQuery+"”").FontSize(12).TextColor(k.textFaint).Padding(8)
-			}
+				ui.Show(func() bool { return len(list.Get()) == 0 }, func() {
+					ui.Text(func() string { return "No font matches “" + a.fontQuery.Get() + "”" }).
+						Style(s.FontSize(12), s.Padding(8), a.faintColor())
+				})
+			})
 		})
 		if which == "term" {
-			ui.Box(c).Height(1).Background(k.sep)
-			ui.Box(c).Padding(8, 10).Children(func() {
-				if toggleRow(c, k, "Show proportional fonts", "", a.fontAll) {
-					a.fontAll = !a.fontAll
-				}
+			a.separator()
+			ui.Box().Style(s.Padding(8, 10)).Children(func() {
+				a.toggleRow("Show proportional fonts", "", func() bool { return a.fontAll }, func() { a.fontAll = !a.fontAll })
 			})
 		}
 	})
+}
+
+// fontEntries returns the fonts the list offers for which, as the search
+// q narrows them.
+func (a *App) fontEntries(which, query string) []fontEntry {
+	current := prefs.Font
+	if which == "ui" {
+		current = prefs.UIFont
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	var list []fontEntry
+	if which == "ui" && strings.Contains("system", q) {
+		list = append(list, fontEntry{"System", "", "Default", current == ""})
+	}
+	for _, f := range a.fonts {
+		if which == "term" && !f.Monospaced && !a.fontAll || q != "" && !strings.Contains(strings.ToLower(f.Name), q) {
+			continue
+		}
+		if f.Name == symbolsFont {
+			continue // icons only, which every font falls back on
+		}
+		e := fontEntry{name: f.Name, value: f.Name}
+		switch {
+		case f.Name == builtinFont:
+			e.tag = "Built in"
+		case which == "term" && !f.Monospaced:
+			e.tag = "Proportional"
+		}
+		if which == "term" && f.Name == builtinFont {
+			e.value = ""
+		}
+		e.on = e.value == current
+		list = append(list, e)
+	}
+	return list
 }
 
 // askFonts asks the system for its fonts, once, off the main thread.
@@ -528,7 +628,7 @@ func (a *App) askFonts() {
 	a.fontsAsked = true
 	go func() {
 		fonts := ui.FontFamilies()
-		a.laterService(func() { a.fonts = fonts })
+		a.update(func() { a.fonts = fonts })
 	}()
 }
 
@@ -544,169 +644,198 @@ func (a *App) pickFont(which, value string) {
 }
 
 // chevron draws the arrow of a list that opens under its button.
-func chevron(c *ui.Context, k *colors, open bool) {
-	ui.Box(c).Size(10, 10).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+func (a *App) chevron(open func() bool) {
+	b := ui.Box().Style(s.Width(10), s.Height(10), s.NoShrink(true))
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
 		y0, y1 := r.Y+3, r.Y+7
-		if open {
+		if ui.Untrack(open) {
 			y0, y1 = y1, y0
 		}
-		p.StrokePolyline([][2]float32{{r.X + 1, y0}, {r.X + 5, y1}, {r.X + 9, y0}}, 1.3, k.textMuted)
+		p.StrokePolyline([][2]float32{{r.X + 1, y0}, {r.X + 5, y1}, {r.X + 9, y0}}, 1.3, colorsFor(p.Theme().Dark).textMuted)
+	})
+	ui.Effect(func() {
+		open()
+		b.Repaint()
 	})
 }
 
 // bgThumb draws a background the settings offer: its little picture, or
 // its name when it has none, in the accent's rim while it is the one shown.
-func bgThumb(c *ui.Context, k *colors, id, name string, pic *ui.Bitmap, on bool) ui.Element {
-	b := ui.Box(c.Key("bg-"+id)).Size(52, 36).Radius(6).Clip().Center().Cursor(ui.CursorPointer).
-		Role(ui.RoleRadio).Label(name).Checked(on).Tooltip(name).Background(k.card)
-	rim := float32(1)
-	switch {
-	case on:
-		rim = 2
-		b.Border(2, k.accent)
-	case b.Hovered():
-		b.Border(1, k.cardBorderFocused)
-	default:
-		b.Border(1, k.sep)
-	}
-	if pic != nil {
-		// Inside the rim, which it would hide.
-		b.Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Image(pic, ui.Rect{X: r.X + rim, Y: r.Y + rim, W: r.W - 2*rim, H: r.H - 2*rim}, ui.Cover)
-		})
-	} else {
+func (a *App) bgThumb(id, name string, pic func() *ui.Bitmap, on func() bool) ui.Element {
+	b := ui.Box().Style(s.Width(52), s.Height(36), s.Radius(6), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
+		s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr {
+			k := a.k()
+			if on() {
+				return s.Of(s.Background(k.card), s.BorderWidth(2), s.BorderColor(k.accent))
+			}
+			return s.Of(s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.sep), s.Hover(s.BorderColor(k.cardBorderFocused)))
+		})).Role(ui.RoleRadio).Label(name).Checked(on).Tooltip(name)
+	if id == "none" {
 		b.Children(func() {
-			ui.Text(c, map[bool]string{true: "None", false: "…"}[id == "none"]).FontSize(11).TextColor(k.textFaint)
+			ui.Text("None").Style(s.FontSize(11), a.faintColor())
 		})
+		return b
 	}
+	// Inside the rim, which it would hide.
+	b.Draw(func(p *ui.Painter, r ui.Rect) {
+		bmp := pic()
+		if bmp == nil {
+			return
+		}
+		rim := float32(1)
+		if ui.Untrack(on) {
+			rim = 2
+		}
+		p.Image(bmp, ui.Rect{X: r.X + rim, Y: r.Y + rim, W: r.W - 2*rim, H: r.H - 2*rim}, ui.Cover)
+	})
+	ui.Effect(func() {
+		a.watch()
+		b.Repaint()
+	})
 	return b
 }
 
 // textButton is a small button of a word, in a hairline rim.
-func textButton(c *ui.Context, k *colors, label string) ui.Element {
-	b := ui.Box(c.Key(label)).Height(26).Padding(0, 10).Center().Radius(buttonR).Border(1, k.sep).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
-	if b.Pressed() {
-		b.Background(k.pressed)
-	} else if b.Hovered() {
-		b.Background(k.hover)
-	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+func (a *App) textButton(label string) ui.Element {
+	b := ui.Box().Style(s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Justify(s.Center), s.Radius(buttonR),
+		s.BorderWidth(1), s.Cursor(s.CursorPointer), buttonFade, a.buttonFace(),
+		s.BorderColor(func() s.Color { return a.k().sep })).Role(ui.RoleButton).Label(label)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(k.text).SingleLine()
+		ui.Text(label).Style(s.FontSize(12), s.SingleLine(true), a.textColor())
 	})
 	return b
 }
 
 // sliderRow draws a setting of a value between lo and hi: its label and
-// the value shown on a line, the slider, and a hint under it. It returns
-// the value the slider moved to.
-func sliderRow(c *ui.Context, k *colors, label, shown, hint string, value, lo, hi float32) (float32, bool) {
-	v := float64(value)
-	ui.Column(c.Key("slider-" + label)).Gap(4).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12.5).TextColor(k.text).Grow(1)
-			ui.Text(c, shown).FontSize(12).FontWeight(600).TextColor(k.textMuted)
-		})
-		ui.Slider(c, &v, float64(lo), float64(hi)).WidthPercent(100).Label(label)
-		if hint != "" {
-			ui.Text(c, hint).FontSize(11).TextColor(k.textFaint)
+// the value shown on a line, the slider, and a hint under it. The slider
+// follows value, and set takes what it moves to. label and hint are
+// strings or functions giving them.
+func (a *App) sliderRow(label any, shown, hint func() string, value func() float32, set func(float32), lo, hi float32) {
+	text := func(v any) func() string {
+		switch v := v.(type) {
+		case func() string:
+			return v
+		}
+		return func() string { return fmt.Sprint(v) }
+	}
+	name := text(label)
+	v := ui.NewSignal(float64(ui.Untrack(value)))
+	ui.Watch(func() float32 { a.watch(); return value() }, func(x, _ float32) { v.Set(float64(x)) })
+	ui.Watch(v.Get, func(x, _ float64) {
+		if float32(x) != value() {
+			set(float32(x))
 		}
 	})
-	return float32(v), float32(v) != value
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { a.watch(); return name() }).Style(s.FontSize(12.5), s.Grow(1), a.textColor())
+			ui.Text(func() string { a.watch(); return shown() }).Style(s.FontSize(12), s.FontWeight(600), a.mutedColor())
+		})
+		ui.Slider(v, float64(lo), float64(hi)).Style(s.Width(s.Fill)).Label(func() string { a.watch(); return name() })
+		ui.Text(func() string { a.watch(); return hint() }).Style(s.FontSize(11), a.faintColor())
+	})
 }
 
 // settingRow lays out a setting: its label on the left, its control on
 // the right.
-func settingRow(c *ui.Context, k *colors, label string, control func()) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(k.text).Grow(1).MinWidth(0)
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(control)
+func (a *App) settingRow(label string, control func()) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12.5), s.Grow(1), s.MinWidth(0), a.textColor())
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(control)
 	})
 }
 
 // segmented draws a label over a row of options, one of which is chosen
-// (at), in patina's selection: it returns the option clicked.
-func segmented(c *ui.Context, k *colors, label string, options []string, at int) (chosen int, ok bool) {
-	chosen = -1
-	ui.Column(c.Key("seg-" + label)).Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(k.text)
-		chosen, ok = optionRow(c, k, label, options, at, 30, 12.5, true)
+// (at), in patina's selection: choose takes the option clicked.
+func (a *App) segmented(label string, options []string, at func() int, choose func(int)) {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Text(label).Style(s.FontSize(12.5), a.textColor())
+		a.optionRow(label, options, at, choose, 30, 12.5, true)
 	})
-	return chosen, ok
-}
-
-// tabRow draws the panel's sections, as a small row of options.
-func tabRow(c *ui.Context, k *colors, label string, options []string, at int) (int, bool) {
-	return optionRow(c, k, label, options, at, 26, 12, false)
 }
 
 // optionRow draws a row of options, one of which is chosen (at), in
-// patina's selection: it returns the option clicked. The options share
+// patina's selection: choose takes the option clicked. The options share
 // the row's width evenly when even, else each is as wide as its word.
-func optionRow(c *ui.Context, k *colors, label string, options []string, at int, height, size float32, even bool) (chosen int, ok bool) {
-	chosen = -1
-	group := ui.Row(c).Height(height).Padding(2).Gap(2).Radius(6).Border(1, k.sep).AlignItems(ui.Stretch).
-		Role(ui.RoleRadioGroup).Label(label)
+func (a *App) optionRow(label string, options []string, at func() int, choose func(int), height, size float32, even bool) {
+	group := ui.Row().Style(s.Height(height), s.Padding(2), s.Gap(2), s.Radius(6), s.BorderWidth(1), s.Align(s.Stretch),
+		s.BorderColor(func() s.Color { return a.k().sep })).Role(ui.RoleRadioGroup).Label(label)
 	group.Children(func() {
 		for i, o := range options {
-			b := ui.Box(c.Key(i)).Center().Padding(0, 8).Radius(4).Cursor(ui.CursorPointer).
-				Role(ui.RoleRadio).Label(o).Checked(i == at)
+			chosen := func() bool { return at() == i }
+			fit := s.NoShrink(true)
 			if even {
-				b.Grow(1).Basis(0)
-			} else {
-				b.Shrink(0)
+				fit = s.Of(s.Grow(1), s.Basis(0))
 			}
-			col := k.textMuted
-			if i == at {
-				b.Background(k.selFill).Border(1, k.selEdge)
-				col = k.text
-			} else if b.Hovered() {
-				b.Background(k.hover)
-				col = k.text
-			}
-			b.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+			b := ui.Box().Group().Style(s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 8), s.Radius(4), s.Cursor(s.CursorPointer),
+				s.BorderWidth(1), fit, buttonFade, s.Dynamic(func() s.Attr {
+					k := a.k()
+					if chosen() {
+						return s.Of(s.Background(k.selFill), s.BorderColor(k.selEdge))
+					}
+					return s.Of(s.BorderColor(s.Transparent), s.Hover(s.Background(k.hover)))
+				})).Role(ui.RoleRadio).Label(o).Checked(chosen)
 			b.Children(func() {
-				t := ui.Text(c, o).FontSize(size).TextColor(col).SingleLine()
-				if i == at {
-					t.FontWeight(600)
+				ui.Text(o).Style(s.FontSize(size), s.SingleLine(true), s.Dynamic(func() s.Attr {
+					k := a.k()
+					if chosen() {
+						return s.Of(s.TextColor(k.text), s.FontWeight(600))
+					}
+					return s.Of(s.TextColor(k.textMuted), s.GroupHover(s.TextColor(k.text)))
+				}))
+			})
+			b.OnClick(func() {
+				if !chosen() {
+					choose(i)
+					a.touch()
 				}
 			})
-			if b.Clicked() && i != at {
-				chosen = i
-			}
 		}
 	})
-	return chosen, chosen >= 0
 }
 
 // toggleRow draws a setting that is on or off, with a hint under its
-// label, and a switch in the accent while on: it reports a click.
-func toggleRow(c *ui.Context, k *colors, label, hint string, on bool) (clicked bool) {
-	row := ui.Row(c.Key("toggle-" + label)).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer).Role(ui.RoleSwitch).Label(label).Checked(on)
+// label, and a switch in the accent while on: a click runs toggle.
+func (a *App) toggleRow(label, hint string, on func() bool, toggle func()) {
+	isOn := func() bool { a.watch(); return on() }
+	hovered := ui.NewSignal(false)
+	row := ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Cursor(s.CursorPointer)).Role(ui.RoleSwitch).Label(label).Checked(isOn)
+	row.OnHover(hovered.Set)
+	row.OnClick(func() {
+		toggle()
+		a.touch()
+	})
 	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, label).FontSize(12.5).TextColor(k.text)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12.5), a.textColor())
 			if hint != "" {
-				ui.Text(c, hint).FontSize(11.5).TextColor(k.textFaint)
+				ui.Text(hint).Style(s.FontSize(11.5), a.faintColor())
 			}
 		})
-		track := ui.Box(c).Size(34, 20).Radius(10).Shrink(0)
-		knob, x := k.textFaint, float32(3)
-		if on {
-			track.Background(k.accent)
-			knob, x = k.onAccent, 34-14-3
-		} else {
-			track.Background(k.switchOff).Border(1, k.sep)
-		}
-		if row.Hovered() && !on {
-			knob = k.text
-		}
+		track := ui.Box().Style(s.Width(34), s.Height(20), s.Radius(10), s.NoShrink(true), s.Dynamic(func() s.Attr {
+			k := a.k()
+			if isOn() {
+				return s.Background(k.accent)
+			}
+			return s.Of(s.Background(k.switchOff), s.BorderWidth(1), s.BorderColor(k.sep))
+		}))
 		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			k := colorsFor(p.Theme().Dark)
+			knob, x := k.textFaint, float32(3)
+			if ui.Untrack(isOn) {
+				knob, x = k.onAccent, 34-14-3
+			} else if hovered.Peek() {
+				knob = k.text
+			}
 			p.Fill(ui.Rect{X: r.X + x, Y: r.Y + 3, W: 14, H: 14}, knob, 7)
 		})
+		ui.Effect(func() {
+			isOn()
+			hovered.Get()
+			a.k()
+			track.Repaint()
+		})
 	})
-	return row.Clicked()
 }
 
 func abs32(f float32) float32 {

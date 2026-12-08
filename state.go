@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -63,21 +64,21 @@ type Pane struct {
 	info rex.SessionInfo
 	// title is the last title the program set.
 	title string
-	// lastData is when the session last printed, in Unix nanoseconds.
+	// lastData is when the session last printed, in Unix nanoseconds;
+	// printing tells that the window was told (App.printed), and busy
+	// that the pane shows it prints.
 	lastData atomic.Int64
+	printing atomic.Bool
+	busy     bool
 	// attention marks a pane that rang the bell or whose program finished
 	// while it was out of sight; seen clears it.
 	attention bool
-	// bounds is where the pane's card was in the last frame, and inner how
-	// large its content was the last time it was not moving, which it
-	// keeps while it moves.
-	bounds ui.Rect
-	inner  ui.Rect
-	// built is the frame that last built the pane, and entered when it
-	// came into the tab's box, as a split's new side or after a zoom.
-	built   int
-	entered time.Time
-	closed  bool
+	// card is the pane's card in its tab's box, while it shows, and
+	// inner how large its content was the last time it was not moving,
+	// which it keeps while it moves.
+	card   ui.Element
+	inner  ui.Size
+	closed bool
 	// restored tells that the session was made anew for a pane of a
 	// saved layout whose session was gone.
 	restored bool
@@ -101,27 +102,27 @@ type App struct {
 
 	// The command palette, the host's popover, the settings panel and the
 	// tab being renamed.
-	paletteOpen  bool
-	paletteQuery string
-	paletteSel   int
-	hostOpen     bool
-	settingsOpen bool
+	paletteOpen  *ui.Signal[bool]
+	paletteQuery *ui.Signal[string]
+	paletteSel   *ui.Signal[int]
+	hostOpen     *ui.Signal[bool]
+	settingsOpen *ui.Signal[bool]
 	renaming     *Tab
-	renameText   string
-	renameFocus  bool
 	saveDue      bool
 	lastSave     time.Time
 	quitting     bool
-	focusedWin   bool
 	lastSnapshot string
 	title        string
 
-	// posted are changes to make in the next frame, from terminals of a
-	// view without a window, as in tests.
-	postMu sync.Mutex
-	posted []func()
-	// services keeps redraw requests available to menu callbacks.
-	services ui.Services
+	// ctx is the window's context, once its view started, and posted
+	// what goroutines asked to run on the main thread before it
+	// (reactive.go); rev is the signal of the state, which the bindings
+	// follow, and saveLater tells that a save is coming.
+	postMu    sync.Mutex
+	ctx       *ui.Context
+	posted    []func()
+	rev       *ui.Signal[int]
+	saveLater bool
 
 	// The settings panel's section ("look", "text" or "general"), the
 	// font list open in it ("term" or "ui"), what it searches, and
@@ -129,7 +130,7 @@ type App struct {
 	// the system's families, once asked for.
 	settingsTab string
 	fontOpen    string
-	fontQuery   string
+	fontQuery   *ui.Signal[string]
 	fontAll     bool
 	fonts       []ui.FontFamily
 	fontsAsked  bool
@@ -153,37 +154,13 @@ type App struct {
 	shownTab *Tab
 	shownAt  int
 	tabDir   float32
-	// frame counts the frames built, and dragged is the last in which a
-	// divider was dragged.
-	frame, dragged int
+	// dragging tells that a divider is dragged, which the panes then
+	// follow at once.
+	dragging *ui.Signal[bool]
 
 	// ompPath is where the settings found oh-my-posh, once ompAsked.
 	ompPath  string
 	ompAsked bool
-}
-
-func (a *App) post(fn func()) {
-	a.postMu.Lock()
-	a.posted = append(a.posted, fn)
-	a.postMu.Unlock()
-}
-
-// later changes the tree of tabs and panes once the frame building now
-// is built, as closing what it is building would pull it from under it.
-func (a *App) later(c *ui.Context, fn func()) {
-	a.post(fn)
-	c.Invalidate()
-}
-
-// runPosted makes the changes posted since the last frame.
-func (a *App) runPosted() {
-	a.postMu.Lock()
-	fns := a.posted
-	a.posted = nil
-	a.postMu.Unlock()
-	for _, fn := range fns {
-		fn()
-	}
 }
 
 func (a *App) id() int {
@@ -255,17 +232,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		return
 	}
 	p.stream = a.client.Stream(p.SID, cols, rows)
-	p.stream.OnData = func(int) { p.lastData.Store(time.Now().UnixNano()) }
-	// The terminal's callbacks change the state on the main thread, in
-	// the window that made the pane, as long as it is open.
-	win := a.win
-	update := func(fn func()) {
-		if win != nil {
-			win.Update(fn)
-		} else {
-			a.post(fn)
-		}
-	}
+	p.stream.OnData = func(int) { a.printed(p) }
+	// The terminal's callbacks change the state on the main thread.
+	update := a.update
 	light, dark := termThemes()
 	term, err := terminal.New(terminal.Options{
 		Conn:        p.stream,
@@ -275,6 +244,8 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		Transparent: true,
 		Cursor:      prefs.cursorStyle(),
 		NoBlink:     prefs.NoBlink,
+		// The window's shortcuts come before the program's keys.
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool { return takeShortcut(a, mods, key) },
 		OnTitle: func(title string) {
 			update(func() { p.title = title })
 		},
@@ -314,7 +285,7 @@ func (nopConn) Write(p []byte) (int, error) { return len(p), nil }
 func (nopConn) Close() error                { return nil }
 
 func (a *App) ring(p *Pane) {
-	if t := a.tab(); t == nil || t.Focus != p || p.Tab != t || !a.focusedWin {
+	if t := a.tab(); t == nil || t.Focus != p || p.Tab != t || !a.focusedWin() {
 		p.attention = true
 	}
 }
@@ -491,7 +462,7 @@ func (a *App) moveFocus(dx, dy int) {
 	if t == nil || t.Focus == nil || t.Zoom != nil {
 		return
 	}
-	from := t.Focus.bounds
+	from := t.Focus.bounds()
 	cx, cy := from.X+from.W/2, from.Y+from.H/2
 	var best *Pane
 	bestScore := float32(1e9)
@@ -499,7 +470,7 @@ func (a *App) moveFocus(dx, dy int) {
 		if p == t.Focus {
 			continue
 		}
-		r := p.bounds
+		r := p.bounds()
 		var dist, overlap float32
 		switch {
 		case dx > 0:
@@ -533,6 +504,7 @@ func (a *App) moveFocus(dx, dy int) {
 	if best != nil {
 		t.setFocus(best)
 		a.focusReq = best
+		a.touch()
 	}
 }
 
@@ -762,9 +734,6 @@ func (a *App) snapshot() savedLayout {
 	return l
 }
 
-// changed notes that the layout changed, to save it soon.
-func (a *App) changed() { a.saveDue = true }
-
 // save sends the layout to the server, which keeps it on disk.
 func (a *App) save() {
 	a.saveDue = false
@@ -886,6 +855,7 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 			win.Update(func() {
 				if !a.quitting {
 					a.err = "Lost the connection to the session server."
+					a.touch()
 				}
 			})
 			return
@@ -900,15 +870,16 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 			byID[in.ID] = in
 		}
 		win.Update(func() {
-			if a.win == win {
-				a.apply(byID)
+			if a.win == win && a.apply(byID) {
+				a.touch()
 			}
 		})
 	}
 }
 
-// apply takes what the server said of the sessions.
-func (a *App) apply(byID map[string]rex.SessionInfo) {
+// apply takes what the server said of the sessions, and tells whether
+// it changed what a pane shows.
+func (a *App) apply(byID map[string]rex.SessionInfo) (shown bool) {
 	for ti, t := range a.tabs {
 		for _, p := range t.panes() {
 			in, ok := byID[p.SID]
@@ -917,14 +888,17 @@ func (a *App) apply(byID map[string]rex.SessionInfo) {
 			}
 			was := p.info
 			p.info = in
+			if !reflect.DeepEqual(was, in) {
+				shown = true
+			}
 			// A program that ran a while and finished out of sight
 			// asks for attention.
 			if !was.Idle && was.Program != "" && in.Idle && was.Program != in.Program {
-				seen := ti == a.active && t.Focus == p && a.focusedWin
+				seen := ti == a.active && t.Focus == p && a.focusedWin()
 				if !seen {
 					p.attention = true
 				}
-				if !prefs.NoNotify && !a.focusedWin && time.Since(was.LastInput) > 8*time.Second {
+				if !prefs.NoNotify && !a.focusedWin() && time.Since(was.LastInput) > 8*time.Second {
 					prog := programOf(was.Program)
 					n := mygo.NewNotification(mygo.NotificationOptions{
 						Title: prog.Name + " finished",
@@ -941,7 +915,17 @@ func (a *App) apply(byID map[string]rex.SessionInfo) {
 	if a.saveDue && time.Since(a.lastSave) > time.Second {
 		a.save()
 	}
+	return shown
 }
 
-// laterService queues a menu action without keeping a build context.
-func (a *App) laterService(fn func()) { a.post(fn); a.services.Invalidate() }
+// focusedWin tells whether the window has the keyboard focus.
+func (a *App) focusedWin() bool { return a.win == nil || a.win.IsFocused() }
+
+// bounds returns where the pane's card shows in the window, or nothing
+// while it does not.
+func (p *Pane) bounds() ui.Rect {
+	if !p.card.Valid() {
+		return ui.Rect{}
+	}
+	return p.card.Bounds()
+}

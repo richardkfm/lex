@@ -117,7 +117,7 @@ func TestPanesAndTabs(t *testing.T) {
 	if n := len(tab.panes()); n != 2 {
 		t.Fatalf("%d panes after Split Right", n)
 	}
-	if a.paletteOpen {
+	if a.paletteOpen.Peek() {
 		t.Error("the palette stays open")
 	}
 	right := tab.Focus
@@ -156,6 +156,7 @@ func TestPanesAndTabs(t *testing.T) {
 	// Typing reaches the shell, and the header follows its directory.
 	a.focusReq = p
 	tab.setFocus(p)
+	a.touch()
 	tt.Frame()
 	tt.Type(testShell.run)
 	tt.Key(0, ui.KeyEnter)
@@ -288,15 +289,15 @@ func TestCloseButtons(t *testing.T) {
 		t.Fatal("no tab bar")
 	}
 	// The pointer over the first tab shows its close button.
-	tt.Move(track.X+40, track.Y+track.H/2)
+	tt.MoveTo(ui.Point{X: track.X + 40, Y: track.Y + track.H/2})
 	tt.Frame()
 	x, ok := tt.Find("Close Tab")
 	if !ok {
 		t.Fatalf("no close button over the tab; texts %q", tt.Texts())
 	}
-	tt.Press(x.X+x.W/2, x.Y+x.H/2)
+	tt.Press(ui.Point{X: x.X + x.W/2, Y: x.Y + x.H/2}, 0)
 	tt.Frame()
-	tt.Release(x.X+x.W/2, x.Y+x.H/2)
+	tt.Release(ui.Point{X: x.X + x.W/2, Y: x.Y + x.H/2})
 	tt.Frame()
 	if len(a.tabs) != 1 || slices.Contains(a.tabs, first) {
 		t.Fatalf("%d tabs after clicking the first one's close button", len(a.tabs))
@@ -305,18 +306,19 @@ func TestCloseButtons(t *testing.T) {
 	// A pane without the focus shows its buttons under the pointer.
 	a.split(false)
 	tt.Frame()
+	tt.Advance(time.Second) // the panes settle in their new places
 	tab := a.tab()
 	left := tab.panes()[0]
 	if tab.Focus == left {
 		t.Fatal("the left pane has the focus")
 	}
-	b := left.bounds
-	tt.Move(b.X+60, b.Y+headerH/2)
+	b := left.bounds()
+	tt.MoveTo(ui.Point{X: b.X + 60, Y: b.Y + headerH/2})
 	tt.Frame()
 	cx, cy := b.X+b.W-8-13, b.Y+headerH/2 // the last button of the header
-	tt.Press(cx, cy)
+	tt.Press(ui.Point{X: cx, Y: cy}, 0)
 	tt.Frame()
-	tt.Release(cx, cy)
+	tt.Release(ui.Point{X: cx, Y: cy})
 	tt.Frame()
 	if ps := tab.panes(); len(ps) != 1 || ps[0] == left {
 		t.Fatalf("%d panes after clicking the left pane's close button", len(ps))
@@ -339,25 +341,25 @@ func TestPaletteScrolls(t *testing.T) {
 		}
 	}
 	a.tabs = []*Tab{tab}
-	tt := ui.NewTester(func(c *ui.Context) { a.palette(c, colorsOf(c)) }, 1000, 620)
+	tt := ui.NewTester(a.palette, 1000, 620)
 	a.openPalette()
 	tt.Frame()
 	// A row out of sight finds an empty box.
 	top, _ := tt.Find("shell00")
 	row10, _ := tt.Find("shell10")
-	tt.Move(top.X, top.Y+100)
-	tt.Scroll(top.X, top.Y+100, 0, 300)
+	tt.MoveTo(ui.Point{X: top.X, Y: top.Y + 100})
+	tt.Scroll(ui.Point{X: top.X, Y: top.Y + 100}, 0, 300)
 	tt.Frame()
 	if r, _ := tt.Find("shell10"); r.Y != row10.Y-300 {
 		t.Errorf("scrolled 300: a row moved from %v to %v", row10.Y, r.Y)
 	}
-	if r, _ := tt.Find("shell00"); r.H != 0 {
+	if r, _ := tt.Find("shell00"); r.Y+r.H > top.Y {
 		t.Errorf("scrolled 300: the first row still shows, at %v", r.Y)
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if r, _ := tt.Find("shell01"); r.H == 0 {
-		t.Error("the keys chose a row out of sight")
+	if r, _ := tt.Find("shell01"); r.Y+r.H <= top.Y {
+		t.Errorf("the keys chose a row out of sight, at %v above %v", r.Y, top.Y)
 	}
 }
 
@@ -370,21 +372,9 @@ func TestSettingsPanel(t *testing.T) {
 	applyFont()
 	a, tt := newTestApp(t)
 	tt.Frame()
-	click := func(label string) {
-		t.Helper()
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("no %q; texts %q", label, tt.Texts())
-		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
-		tt.Press(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
-		tt.Release(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
-	}
+	click := clicker(t, tt)
 	click("Settings")
-	if !a.settingsOpen {
+	if !a.settingsOpen.Peek() {
 		t.Fatal("the gear did not open the settings")
 	}
 	click("Text")

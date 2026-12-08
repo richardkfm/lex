@@ -54,7 +54,7 @@ func (a *App) debug(dir, line string) {
 	case "type":
 		arg = strings.ReplaceAll(arg, `\r`, "\r")
 		arg = strings.ReplaceAll(arg, `\e`, "\x1b")
-		win.Update(func() {
+		a.update(func() {
 			if t := a.tab(); t != nil && t.Focus != nil && t.Focus.term != nil {
 				t.Focus.term.Send([]byte(arg))
 			}
@@ -72,9 +72,9 @@ func (a *App) debug(dir, line string) {
 		}
 		switch verb {
 		case "tab":
-			win.Update(func() { a.selectTab(atoi(arg) - 1) })
+			a.update(func() { a.selectTab(atoi(arg) - 1) })
 		case "focus":
-			win.Update(func() {
+			a.update(func() {
 				if t := a.tab(); t != nil {
 					if ps := t.panes(); atoi(arg)-1 < len(ps) {
 						t.setFocus(ps[atoi(arg)-1])
@@ -83,7 +83,7 @@ func (a *App) debug(dir, line string) {
 				}
 			})
 		case "name":
-			win.Update(func() {
+			a.update(func() {
 				if t := a.tab(); t != nil {
 					t.Name = arg
 				}
@@ -91,7 +91,7 @@ func (a *App) debug(dir, line string) {
 		case "close":
 			win.Close()
 		case "zoom":
-			win.Update(func() {
+			a.update(func() {
 				if win.IsMaximized() {
 					win.Unmaximize()
 				} else {
