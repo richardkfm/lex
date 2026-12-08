@@ -224,7 +224,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	if p.SID == "" {
 		light, dark := termThemes()
 		term, err := terminal.New(terminal.Options{Conn: nopConn{}, Transparent: true, Font: termFont, Theme: light, DarkTheme: dark,
-			Cursor: prefs.cursorStyle(), NoBlink: prefs.NoBlink})
+			Cursor: prefs.cursorStyle(), NoBlink: prefs.NoBlink, CursorPainter: cursorPainter()})
 		if err == nil {
 			term.Feed([]byte("\x1b[31mCould not start a session: " + a.err + "\x1b[0m\r\n"))
 			p.term = term
@@ -237,13 +237,14 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	update := a.update
 	light, dark := termThemes()
 	term, err := terminal.New(terminal.Options{
-		Conn:        p.stream,
-		Font:        termFont,
-		Theme:       light,
-		DarkTheme:   dark,
-		Transparent: true,
-		Cursor:      prefs.cursorStyle(),
-		NoBlink:     prefs.NoBlink,
+		Conn:          p.stream,
+		Font:          termFont,
+		Theme:         light,
+		DarkTheme:     dark,
+		Transparent:   true,
+		Cursor:        prefs.cursorStyle(),
+		NoBlink:       prefs.NoBlink,
+		CursorPainter: cursorPainter(),
 		// The window's shortcuts come before the program's keys.
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool { return takeShortcut(a, mods, key) },
 		OnTitle: func(title string) {
