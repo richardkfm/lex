@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/rex"
@@ -64,9 +65,9 @@ func TestThemeFor(t *testing.T) {
 // background's, at 3:1.
 func TestThemeContrast(t *testing.T) {
 	for _, th := range themes {
-		card := ui.Hex(th.card)
+		card := style.Hex(th.card)
 		check := func(what, hex string, least float64) {
-			if r := contrast(ui.Hex(hex), card); r < least {
+			if r := contrast(style.Hex(hex), card); r < least {
 				t.Errorf("%s: %s %s is %.2f:1 on %s, under %.1f:1", th.id, what, hex, r, th.card, least)
 			}
 		}
@@ -80,14 +81,14 @@ func TestThemeContrast(t *testing.T) {
 			}
 			check("color "+string(rune('0'+i%10)), c, 3)
 		}
-		if r := contrast(ui.Hex(th.onAccent), ui.Hex(th.accent)); r < 4.5 {
+		if r := contrast(style.Hex(th.onAccent), style.Hex(th.accent)); r < 4.5 {
 			t.Errorf("%s: text on the accent is %.2f:1", th.id, r)
 		}
 	}
 }
 
-func contrast(a, b ui.Color) float64 {
-	l := func(c ui.Color) float64 {
+func contrast(a, b style.Color) float64 {
+	l := func(c style.Color) float64 {
 		ch := func(v uint8) float64 {
 			s := float64(v) / 255
 			if s <= 0.03928 {
@@ -259,19 +260,18 @@ func TestBlur(t *testing.T) {
 	}
 }
 
-// clicker clicks the element of a label in the tester's frames.
+// clicker clicks the element of a label in the tester's frames, as a
+// user does: the pointer comes over it, then presses it, a frame apart.
 func clicker(t *testing.T, tt *ui.Tester) func(string) {
 	return func(label string) {
 		t.Helper()
-		r, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("no %q; texts %q", label, tt.Texts())
+		if err := tt.Hover(label); err != nil {
+			t.Fatalf("no %q (%v); texts %q", label, err, tt.Texts())
 		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
 		tt.Frame()
-		tt.Press(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
-		tt.Release(r.X+r.W/2, r.Y+r.H/2)
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("cannot click %q (%v); texts %q", label, err, tt.Texts())
+		}
 		tt.Frame()
 	}
 }
@@ -386,7 +386,7 @@ func TestPaneTints(t *testing.T) {
 		t.Errorf("an SSH pane's tint: %+v", tn)
 	}
 	for _, th := range themes {
-		kc, seen := themeColors[th.id], map[ui.Color]string{}
+		kc, seen := themeColors[th.id], map[style.Color]string{}
 		for _, tk := range tintKinds {
 			if other, ok := seen[tintColor(kc, tk.id)]; ok {
 				t.Errorf("%s: %s and %s take the same tint", th.id, other, tk.id)

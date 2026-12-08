@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -54,7 +55,7 @@ var (
 	cmdActualSize  = command{Title: "Actual Size", Accel: "CmdOrCtrl+0", Keys: "⌘0", Other: shortcut{ui.Ctrl, ui.Key0}, Run: func(a *App) { a.setFontSize(defaultFontSize) }}
 	cmdTints       = command{Title: "Toggle Pane Tints", Run: func(a *App) { a.changeLook(func(s *settings) { s.NoPaneTints = !s.NoPaneTints }) }}
 	cmdFollow      = command{Title: "Theme: Match System Appearance", Run: func(a *App) { a.toggleFollowSystem(mygo.Theme.IsDark()) }}
-	cmdSettings    = command{Title: "Settings…", Accel: "CmdOrCtrl+,", Keys: "⌘,", Other: ctrlShift(ui.KeyComma), Run: func(a *App) { a.settingsOpen = true }}
+	cmdSettings    = command{Title: "Settings…", Accel: "CmdOrCtrl+,", Keys: "⌘,", Other: ctrlShift(ui.KeyComma), Run: func(a *App) { a.init(); a.settingsOpen.Set(true) }}
 	cmdEndAll      = command{Title: "Quit and End All Sessions", Accel: "CmdOrCtrl+Alt+Q", Keys: "⌥⌘Q", Run: func(a *App) { a.quitAndEnd() }}
 )
 
@@ -232,7 +233,10 @@ func (a *App) do(fn func()) {
 	if a.win == nil {
 		return
 	}
-	a.win.Update(fn)
+	a.win.Update(func() {
+		fn()
+		a.touch()
+	})
 }
 
 // run runs a command of the menus, on the main thread. New Tab opens the
@@ -280,8 +284,9 @@ func (a *App) cycleTab(d int) {
 
 func (a *App) startRename() {
 	if t := a.tab(); t != nil {
-		a.renaming, a.renameText, a.renameFocus = t, t.Name, false
+		a.renaming = t
 		a.focusReq = nil // the field takes the focus
+		a.touch()
 	}
 }
 
@@ -340,34 +345,76 @@ func (a *App) quitAndEnd() {
 }
 
 func (a *App) openPalette() {
-	a.paletteOpen, a.paletteQuery, a.paletteSel = true, "", 0
+	a.init()
+	a.paletteQuery.Set("")
+	a.paletteSel.Set(0)
+	a.paletteOpen.Set(true)
 	a.focusReq = nil // the palette takes the focus
 }
 
 // shortcuts handles the keys the menus do not: Control-Tab between tabs,
 // and elsewhere than on macOS those of the commands: on Windows, windows of
 // native UI run no menu shortcuts, and on Linux there is no menu bar. The
-// window's shortcuts come before the terminal's keys.
-func (a *App) shortcuts(c *ui.Context) {
-	if c.Shortcut(ui.Ctrl, ui.KeyTab) {
-		a.cycleTab(1)
+// terminals take the keys before the window does: they give these to the
+// window first (shortcutKey).
+func (a *App) shortcuts() {
+	for _, k := range a.shortcutKeys() {
+		ui.Shortcut(k.Mods, k.Key, func() { a.shortcutKey(k.Mods, k.Key) })
 	}
-	if c.Shortcut(ui.Ctrl|ui.Shift, ui.KeyTab) {
-		a.cycleTab(-1)
-	}
+}
+
+// shortcutKeys are the keys of the window's own shortcuts.
+func (a *App) shortcutKeys() []shortcut {
+	keys := []shortcut{{ui.Ctrl, ui.KeyTab}, {ui.Ctrl | ui.Shift, ui.KeyTab}}
 	if runtime.GOOS == "darwin" {
-		return
+		return keys
 	}
 	for _, cmd := range commands {
-		if cmd.Other != (shortcut{}) && c.Shortcut(cmd.Other.Mods, cmd.Other.Key) {
-			a.later(c, func() { cmd.Run(a) })
+		if cmd.Other != (shortcut{}) {
+			keys = append(keys, cmd.Other)
 		}
 	}
 	for i := 1; i <= 9; i++ {
-		if k := showTabKey(i); c.Shortcut(k.Mods, k.Key) {
-			a.later(c, func() { a.showTab(i) })
+		keys = append(keys, showTabKey(i))
+	}
+	return keys
+}
+
+// takeShortcut is shortcutKey, for the terminals, which the commands
+// make.
+var takeShortcut func(a *App, mods ui.Modifiers, key ui.Key) bool
+
+func init() { takeShortcut = (*App).shortcutKey }
+
+// shortcutKey runs the shortcut of a key, if it has one, and tells
+// whether it did.
+func (a *App) shortcutKey(mods ui.Modifiers, key ui.Key) bool {
+	k := shortcut{mods, key}
+	run := func(fn func()) bool {
+		fn()
+		a.touch()
+		return true
+	}
+	switch k {
+	case shortcut{ui.Ctrl, ui.KeyTab}:
+		return run(func() { a.cycleTab(1) })
+	case shortcut{ui.Ctrl | ui.Shift, ui.KeyTab}:
+		return run(func() { a.cycleTab(-1) })
+	}
+	if runtime.GOOS == "darwin" {
+		return false
+	}
+	for _, cmd := range commands {
+		if cmd.Other != (shortcut{}) && cmd.Other == k {
+			return run(func() { cmd.Run(a) })
 		}
 	}
+	for i := 1; i <= 9; i++ {
+		if showTabKey(i) == k {
+			return run(func() { a.showTab(i) })
+		}
+	}
+	return false
 }
 
 // paletteItem is a row of the command palette: a command, or a pane to
@@ -380,7 +427,7 @@ type paletteItem struct {
 
 func (a *App) paletteItems() []paletteItem {
 	var items []paletteItem
-	q := strings.ToLower(strings.TrimSpace(a.paletteQuery))
+	q := strings.ToLower(strings.TrimSpace(a.paletteQuery.Get()))
 	match := func(s string) bool { return q == "" || fuzzy(strings.ToLower(s), q) }
 	for ti, t := range a.tabs {
 		for _, p := range t.panes() {
@@ -425,78 +472,120 @@ func fuzzy(s, q string) bool {
 }
 
 // palette draws the command palette, over the window.
-func (a *App) palette(c *ui.Context, k *colors) {
-	if !a.paletteOpen {
-		return
+func (a *App) palette() {
+	a.init()
+	items := ui.NewMemoFunc(func() []paletteItem { a.watch(); return a.paletteItems() }, nil)
+	sel := func() int { return min(max(a.paletteSel.Get(), 0), max(len(items.Get())-1, 0)) }
+	choose := func(i int) {
+		its := items.Peek()
+		if i < 0 || i >= len(its) {
+			return
+		}
+		a.paletteOpen.Set(false)
+		its[i].run()
+		a.touch()
 	}
-	items := a.paletteItems()
-	a.paletteSel = min(max(a.paletteSel, 0), max(len(items)-1, 0))
-	was := a.paletteOpen
-	// reveal scrolls the selection into view in the frame the keys or the
-	// query move it, and only then, so that the wheel scrolls the list.
-	reveal := false
-	ui.DialogBase(c, &a.paletteOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(k.backdrop).Justify(ui.Start).Padding(78, 0, 0, 0)
-		panel.Width(560).MaxHeight(440).Radius(8).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 24, 60, -8, k.shadow).Clip()
-		ui.Row(c).Padding(12, 16).Gap(10).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(k.panelBorder).Children(func() {
-			ui.Icon(c, icon("edit-find")).Size(16, 16).TextColor(k.textFaint)
-			in := ui.TextInputBase(c, &a.paletteQuery).Grow(1).FontSize(15).Placeholder("Type a command, or the name of a pane…").AutoFocus()
-			if in.Changed() {
-				a.paletteSel, reveal = 0, true
+	// The pane focused gets the keyboard back as the palette closes, but
+	// for one a command gave it.
+	ui.Watch(a.paletteOpen.Get, func(open, was bool) {
+		if was && !open {
+			if t := a.tab(); t != nil && a.focusReq == nil {
+				a.focusReq = t.Focus
+				a.touch()
 			}
-			if in.Shortcut(0, ui.KeyDown) {
-				a.paletteSel, reveal = min(a.paletteSel+1, len(items)-1), true
+		}
+	})
+	ui.DialogBase(a.paletteOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Justify(s.Start), s.Padding(78, 0, 0, 0), s.Background(func() s.Color { return a.k().backdrop }))
+		panel.Style(s.Width(560), s.MaxHeight(440), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
+			k := a.k()
+			return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -8, Color: k.shadow}))
+		}))
+		// rows are the rows' elements, to scroll the one the keys or the
+		// query choose into view, and only that one, so that the wheel
+		// scrolls the list.
+		rows := map[int]ui.Element{}
+		reveal := func() {
+			ui.Flush()
+			if r, ok := rows[sel()]; ok {
+				r.ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}
-			if in.Shortcut(0, ui.KeyUp) {
-				a.paletteSel, reveal = max(a.paletteSel-1, 0), true
-			}
-			if in.Submitted() && len(items) > 0 {
-				a.paletteOpen = false
-				items[a.paletteSel].run()
-			}
+		}
+		ui.Row().Style(s.Padding(12, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
+			s.BorderColor(func() s.Color { return a.k().panelBorder })).Children(func() {
+			ui.Icon(icon("edit-find")).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return a.k().textFaint }))
+			in := ui.TextInputBase(a.paletteQuery).Placeholder("Type a command, or the name of a pane…").
+				OnChange(func() {
+					a.paletteSel.Set(0)
+					reveal()
+				}).
+				OnSubmit(func() { choose(sel()) })
+			in.Style(s.Grow(1), s.FontSize(15))
+			in.OnShortcut(0, ui.KeyDown, func() {
+				a.paletteSel.Set(min(sel()+1, len(items.Peek())-1))
+				reveal()
+			})
+			in.OnShortcut(0, ui.KeyUp, func() {
+				a.paletteSel.Set(max(sel()-1, 0))
+				reveal()
+			})
+			in.AutoFocus()
 		})
-		listH := float32(min(max(len(items), 1)*34+12, 384))
-		ui.Scroll(c).Height(listH).Padding(6).Children(func() {
-			if len(items) == 0 {
-				ui.Text(c, "No matches").FontSize(13).TextColor(k.textFaint).Padding(14)
-			}
-			for i, it := range items {
-				row := ui.Row(c.Key(i)).Height(34).Padding(0, 10).Gap(10).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-				selected := i == a.paletteSel
-				if selected {
-					row.Background(k.selFill).Border(1, k.selEdge)
-					if reveal {
-						row.ScrollIntoView()
+		ui.ScrollView().Style(s.Padding(6), s.Height(func() s.Length {
+			return s.Px(float32(min(max(len(items.Get()), 1)*34+12, 384)))
+		})).Children(func() {
+			ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
+				ui.Text("No matches").Style(s.FontSize(13), s.Padding(14), s.TextColor(func() s.Color { return a.k().textFaint }))
+			})
+			ui.For(func() []int {
+				n := make([]int, len(items.Get()))
+				for i := range n {
+					n[i] = i
+				}
+				return n
+			}, func(i int) int { return i }, func(i int) {
+				it := func() paletteItem {
+					if its := items.Get(); i < len(its) {
+						return its[i]
 					}
-				} else if row.Hovered() {
-					row.Background(k.hover)
+					return paletteItem{}
 				}
-				if row.Clicked() {
-					a.paletteOpen = false
-					it.run()
-				}
+				selected := func() bool { return sel() == i }
+				row := ui.Row().Style(s.Height(34), s.Padding(0, 10), s.Gap(10), s.Radius(5), s.Align(s.Center),
+					s.Cursor(s.CursorPointer), s.Dynamic(func() s.Attr {
+						k := a.k()
+						if selected() {
+							return s.Of(s.Background(k.selFill), s.BorderWidth(1), s.BorderColor(k.selEdge))
+						}
+						return s.Of(s.BorderWidth(1), s.BorderColor(s.Transparent), s.Hover(s.Background(k.hover)))
+					}))
+				rows[i] = row
+				ui.OnCleanup(func() { delete(rows, i) })
+				row.OnClick(func() { choose(i) })
 				row.Children(func() {
-					glyph := k.textMuted
-					if selected {
-						glyph = k.accent
-					}
-					ui.Icon(c, icon(it.glyph)).Size(16, 16).TextColor(glyph)
-					ui.Text(c, it.title).FontSize(13.5).FontWeight(500).TextColor(k.text).SingleLine().Ellipsis("…").Shrink(0.3).MinWidth(0)
-					if it.detail != "" {
-						ui.Text(c, it.detail).FontSize(13).TextColor(k.textFaint).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					}
-					ui.Spacer(c)
-					if it.keys != "" {
-						ui.Text(c, it.keys).FontSize(12).TextColor(k.textFaint).Padding(2, 7).Radius(4).Border(1, k.sep).Shrink(0)
-					}
+					ui.Icon(func() *ui.SVG { return icon(it().glyph) }).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color {
+						k := a.k()
+						if selected() {
+							return k.accent
+						}
+						return k.textMuted
+					}))
+					ui.Text(func() string { return it().title }).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true),
+						s.Shrink(0.3), s.MinWidth(0), s.TextColor(func() s.Color { return a.k().text }))
+					ui.Show(func() bool { return it().detail != "" }, func() {
+						ui.Text(func() string { return it().detail }).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+							s.TextColor(func() s.Color { return a.k().textFaint }))
+					})
+					ui.Spacer()
+					ui.Show(func() bool { return it().keys != "" }, func() {
+						ui.Text(func() string { return it().keys }).Style(s.FontSize(12), s.Padding(2, 7), s.Radius(4), s.NoShrink(true),
+							s.BorderWidth(1), s.Dynamic(func() s.Attr {
+								k := a.k()
+								return s.Of(s.TextColor(k.textFaint), s.BorderColor(k.sep))
+							}))
+					})
 				})
-			}
+			})
 		})
 	})
-	if was && !a.paletteOpen {
-		if t := a.tab(); t != nil && a.focusReq == nil {
-			a.focusReq = t.Focus
-		}
-	}
 }

@@ -19,7 +19,7 @@ func TestPaneMotion(t *testing.T) {
 	p := a.tab().Focus
 	waitFor(t, tt, "the shell", func() bool { return p.term != nil && strings.Contains(p.term.Text(), testShell.prompt) })
 	tt.Frame()
-	full := p.bounds.W
+	full := p.bounds().W
 	cols, _ := p.term.Size()
 
 	a.split(false)
@@ -29,7 +29,7 @@ func TestPaneMotion(t *testing.T) {
 		tt.Advance(40 * time.Millisecond)
 		tt.Frame()
 		c, _ := p.term.Size()
-		widths, seen = append(widths, p.bounds.W), append(seen, c)
+		widths, seen = append(widths, p.bounds().W), append(seen, c)
 	}
 	half := widths[len(widths)-1]
 	for i, w := range widths {
@@ -58,7 +58,7 @@ func TestPaneMotion(t *testing.T) {
 	a.toggleZoom()
 	tt.Frame()
 	tt.Frame()
-	if z := a.tab().Zoom; z == nil || z.bounds.W < full-1 {
+	if z := a.tab().Zoom; z == nil || z.bounds().W < full-1 {
 		t.Errorf("the zoomed pane is not full width at once")
 	}
 }
@@ -99,7 +99,7 @@ func TestMotionSettings(t *testing.T) {
 	t.Cleanup(func() { prefs = saved })
 	prefs = settings{FontSize: defaultFontSize}
 	a, tt := newTestApp(t)
-	tt.SetSize(1000, 1600) // the whole panel in view
+	tt.Resize(1000, 1600) // the whole panel in view
 	tt.Frame()
 	if prefs.Animate || prefs.OhMyPosh || prefs.prompt() != "" {
 		t.Fatalf("on by default: %+v", prefs)

@@ -64,6 +64,12 @@ var imageFilter = func() mygo.FileFilter {
 // starts making it when the settings ask for another picture or blur.
 // While a new blur is made, the picture shows with the last.
 func (a *App) background() *backdrop {
+	b := a.backdropShown()
+	a.bgShown = b != nil && b.bmp != nil
+	return b
+}
+
+func (a *App) backdropShown() *backdrop {
 	path := prefs.Background
 	if path == "" {
 		return nil

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 
 	"lex/internal/rex"
 )
@@ -128,7 +128,7 @@ func (s settings) paneTintStrength() string {
 // tintColor is a kind's color in the theme: remote sessions take its
 // danger, root its attention, containers its terminals' blue and agents
 // their magenta, which differ in every theme.
-func tintColor(k *colors, kind string) ui.Color {
+func tintColor(k *colors, kind string) style.Color {
 	switch kind {
 	case "remote":
 		return k.danger
@@ -143,7 +143,7 @@ func tintColor(k *colors, kind string) ui.Color {
 // tint is how a pane shows its kind; zero for a pane of none.
 type tint struct {
 	on   bool
-	col  ui.Color
+	col  style.Color
 	chip string
 	// header tells that the header takes the tint, and wash the pane.
 	header, wash bool
@@ -167,7 +167,6 @@ func paneTint(k *colors, in rex.SessionInfo) tint {
 }
 
 // mixColor mixes b into a by t, from 0 (a) to 1 (b).
-func mixColor(a, b ui.Color, t float32) ui.Color {
-	m := func(x, y uint8) uint8 { return uint8(float32(x) + (float32(y)-float32(x))*t + 0.5) }
-	return ui.Color{R: m(a.R, b.R), G: m(a.G, b.G), B: m(a.B, b.B), A: m(a.A, b.A)}
+func mixColor(a, b style.Color, t float32) style.Color {
+	return a.Mix(b, t)
 }

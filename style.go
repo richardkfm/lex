@@ -4,6 +4,7 @@ import (
 	_ "embed"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -11,39 +12,44 @@ import (
 // say what each colors.
 type colors struct {
 	// bg is the window's, flat: the title bar and the gaps between panes.
-	bg ui.Color
+	bg s.Color
 
 	// The panes: a flat card with a hairline rim, a brighter one round the
 	// focused pane.
-	card, cardBorder, cardBorderFocused ui.Color
+	card, cardBorder, cardBorderFocused s.Color
 
-	text, textMuted, textFaint, iconMuted ui.Color
+	text, textMuted, textFaint, iconMuted s.Color
 	// hover and pressed are faces of the second color under the pointer.
-	hover, pressed ui.Color
+	hover, pressed s.Color
 
 	// accent marks what is chosen: the active tab, the selected row, the
 	// focused pane, the front tile. selFill and selEdge are a faint fill
 	// of it and its thin edge; onAccent is text on it.
-	accent, onAccent, selFill, selEdge ui.Color
-	sep                                ui.Color
+	accent, onAccent, selFill, selEdge s.Color
+	sep                                s.Color
 	// tile and tileFg face the host's glyph in its popover; tileRim rims
 	// the program tiles of tabs.
-	tile, tileFg, tileRim ui.Color
+	tile, tileFg, tileRim s.Color
 	// switchOff is the track of a switch that is off.
-	switchOff ui.Color
+	switchOff s.Color
 
-	busy, attention, danger ui.Color
+	busy, attention, danger s.Color
 	// blue and magenta are its terminals': with danger and attention,
 	// the colors of pane tints.
-	blue, magenta ui.Color
+	blue, magenta s.Color
 
-	panel, panelBorder, shadow, backdrop ui.Color
+	panel, panelBorder, shadow, backdrop s.Color
 }
 
 // colorsOf returns the colors of the theme the window shows: the one the
 // settings chose, or, following the system, its dark or its light one.
-func colorsOf(c *ui.Context) *colors {
-	return themeColors[prefs.themeFor(c.Theme().Dark).id]
+func colorsOf() *colors {
+	return colorsFor(ui.Current().Theme().Dark)
+}
+
+// colorsFor returns the colors of the theme of the side dark tells.
+func colorsFor(dark bool) *colors {
+	return themeColors[prefs.themeFor(dark).id]
 }
 
 //go:embed assets/fonts/JetBrainsMono-Regular.ttf

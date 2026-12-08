@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 // The scenes an animation pane plays (animations.go): abstract places,
@@ -43,7 +43,7 @@ func (g *grid) flock(t, period, dur float64, n int, start, gap float64, c rgb) {
 // Dune Sea: dunes in four ranges to a setting sun, ringed in haze, the
 // air over them shimmering, sand blowing off their crests, the wind
 // ripples on them creeping, and a crescent moon over them.
-var duneSeaAnim = &animation{id: "dune-sea", name: "Dune Sea", fps: 15, tile: ui.Hex("#c4566a"), draw: drawDuneSea}
+var duneSeaAnim = &animation{id: "dune-sea", name: "Dune Sea", fps: 15, tile: style.Hex("#c4566a"), draw: drawDuneSea}
 
 // duneShape is the profile of dunes along u, a dune a unit: a long slope
 // up the wind, a short steep one down it.
@@ -154,7 +154,7 @@ func drawDuneSea(g *grid, t float64, pal animPalette) {
 // flickering, neon along their edges, a hologram turning over them, light
 // trails streaming along three roads, and rain on the street, which
 // mirrors it all.
-var neonGridAnim = &animation{id: "neon-grid", name: "Neon Grid", fps: 20, tile: ui.Hex("#c2187a"), draw: drawNeonGrid}
+var neonGridAnim = &animation{id: "neon-grid", name: "Neon Grid", fps: 20, tile: style.Hex("#c2187a"), draw: drawNeonGrid}
 
 func drawNeonGrid(g *grid, t float64, pal animPalette) {
 	ink := pal.inks(neonGridRoles)
@@ -305,7 +305,7 @@ func drawNeonGrid(g *grid, t float64, pal animPalette) {
 // their tops and wind sails turning over those, water falling from them,
 // bridges arching between them with planters glowing, a maglev streaking
 // by, and a canal mirroring it all, lanterns drifting on it.
-var gardenCityAnim = &animation{id: "garden-city", name: "Garden City", fps: 15, tile: ui.Hex("#2e9b57"), draw: drawGardenCity}
+var gardenCityAnim = &animation{id: "garden-city", name: "Garden City", fps: 15, tile: style.Hex("#2e9b57"), draw: drawGardenCity}
 
 // gardenTower is a tower of the garden city: its middle, width and top,
 // and a seed of its own.
@@ -643,7 +643,7 @@ func drawGardenCity(g *grid, t float64, pal animPalette) {
 // Helix: a double helix turning, its base pairs lettered as they face
 // out, sparks running up its strands, a ring circling it, in the colors
 // of the window's theme.
-var helixAnim = &animation{id: "helix", name: "Helix", fps: 24, tile: ui.Hex("#6a4cc2"), draw: drawHelix}
+var helixAnim = &animation{id: "helix", name: "Helix", fps: 24, tile: style.Hex("#6a4cc2"), draw: drawHelix}
 
 func drawHelix(g *grid, t float64, pal animPalette) {
 	bg, acc, sec, txt := pal.bg, pal.accent, pal.second, pal.text
@@ -778,7 +778,7 @@ func drawHelix(g *grid, t float64, pal animPalette) {
 
 // Aurora: northern lights in three curtains, rippling, over snowy ranges
 // and a still lake that mirrors them, and a shooting star now and then.
-var auroraAnim = &animation{id: "aurora", name: "Aurora", fps: 15, tile: ui.Hex("#1f8f6a"), draw: drawAurora}
+var auroraAnim = &animation{id: "aurora", name: "Aurora", fps: 15, tile: style.Hex("#1f8f6a"), draw: drawAurora}
 
 func drawAurora(g *grid, t float64, pal animPalette) {
 	ink := pal.inks(auroraRoles)
@@ -862,7 +862,7 @@ func drawAurora(g *grid, t float64, pal animPalette) {
 // leaving an afterglow; its graticule behind, and its channels'
 // frequencies and phase read out under it. A larger pane is a larger
 // screen, of the same ten divisions by eight.
-var oscilloscopeAnim = &animation{id: "oscilloscope", name: "Oscilloscope", fps: 24, tile: ui.Hex("#0f9f8f"), draw: drawOscilloscope}
+var oscilloscopeAnim = &animation{id: "oscilloscope", name: "Oscilloscope", fps: 24, tile: style.Hex("#0f9f8f"), draw: drawOscilloscope}
 
 // scopeRatios are the ratios of the scope's two sines, in turn.
 var scopeRatios = [...][2]float64{{1, 1}, {1, 2}, {3, 2}, {3, 4}, {5, 4}, {2, 3}}
@@ -976,7 +976,7 @@ func drawOscilloscope(g *grid, t float64, pal animPalette) {
 // host it passes showing a port open, a handshake flashing along a link
 // now and then, a hex dump scrolling by at its edge, and the trace's
 // route under it. A larger pane shows more of the network.
-var tracerouteAnim = &animation{id: "traceroute", name: "Traceroute", fps: 20, tile: ui.Hex("#3b5bdb"), draw: drawTraceroute}
+var tracerouteAnim = &animation{id: "traceroute", name: "Traceroute", fps: 20, tile: style.Hex("#3b5bdb"), draw: drawTraceroute}
 
 // traceHost is a host of the traceroute's network: its place in the
 // lattice the hosts are laid on, its cell, and its pixel.
@@ -1152,7 +1152,7 @@ func drawTraceroute(g *grid, t float64, pal animPalette) {
 // and red bands, its test run with a spinner beside it, the result and
 // the commit, and straight on to the next, round and round, under a
 // status bar counting the commits. A larger pane shows more of the log.
-var nightBuildAnim = &animation{id: "night-build", name: "Night Build", fps: 20, tile: ui.Hex("#e0a458"), draw: drawNightBuild}
+var nightBuildAnim = &animation{id: "night-build", name: "Night Build", fps: 20, tile: style.Hex("#e0a458"), draw: drawNightBuild}
 
 // buildPatch is a patch of the night build: its file, its diff, the test
 // it runs, what the test says, and its commit.

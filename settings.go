@@ -273,6 +273,7 @@ func (a *App) changeSettings(fn func(*settings)) {
 		}
 	}
 	saveSettings()
+	a.touch()
 }
 
 // pickTheme shows a theme: the one theme, or, following the system, the
@@ -313,6 +314,7 @@ func (a *App) toggleFollowSystem(dark bool) {
 func (a *App) changeLook(fn func(*settings)) {
 	fn(&prefs)
 	saveSettings()
+	a.touch()
 }
 
 // setFontSize changes the size of the terminals' text, in every pane.

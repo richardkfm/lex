@@ -7,69 +7,89 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // hostChip shows the machine the sessions run on; a click shows more of
 // it, and of the session server.
-func (a *App) hostChip(c *ui.Context, k *colors) {
-	h := a.hello.Host
-	name, model := h.Name, h.Model
-	if name == "" {
-		name, _ = os.Hostname()
-		name = strings.TrimSuffix(name, ".local")
+func (a *App) hostChip() {
+	a.init()
+	host := func() (name, model, glyph string) {
+		a.watch()
+		h := a.hello.Host
+		name, model = h.Name, h.Model
+		if name == "" {
+			name, _ = os.Hostname()
+			name = strings.TrimSuffix(name, ".local")
+		}
+		glyph = "computer"
+		if h.Portable || strings.Contains(model, "MacBook") {
+			glyph = "computer-laptop"
+		}
+		return
 	}
-	glyph := "computer"
-	if h.Portable || strings.Contains(model, "MacBook") {
-		glyph = "computer-laptop"
-	}
-	chip := ui.Row(c).Gap(9).Padding(3, 8, 3, 6).Radius(buttonR).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-		Role(ui.RoleButton).Label("Host " + name).MaxWidth(190).Shrink(0)
-	if chip.Hovered() || a.hostOpen {
-		chip.Background(k.hover)
-	}
-	if chip.Clicked() {
-		a.hostOpen = !a.hostOpen
-	}
+	chip := ui.Row().Style(s.Gap(9), s.Padding(3, 8, 3, 6), s.Radius(buttonR), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.MaxWidth(190), s.NoShrink(true), s.Dynamic(func() s.Attr {
+			k := a.k()
+			if a.hostOpen.Get() {
+				return s.Background(k.hover)
+			}
+			return s.Hover(s.Background(k.hover))
+		})).Role(ui.RoleButton).Label(func() string { name, _, _ := host(); return "Host " + name })
+	chip.OnClick(func() { a.hostOpen.Set(!a.hostOpen.Peek()) })
 	chip.Children(func() {
-		ui.Icon(c, icon(glyph)).Size(18, 18).TextColor(k.textMuted)
-		ui.Column(c).MinWidth(0).Children(func() {
-			ui.Text(c, name).FontSize(13.5).FontWeight(700).TextColor(k.text.Alpha(0.85)).SingleLine().Ellipsis("…")
-			ui.Text(c, model).FontSize(11.5).TextColor(k.textFaint).SingleLine().Ellipsis("…")
-		})
-	})
-	ui.PopoverBase(c, chip, &a.hostOpen, func(panel ui.Element) {
-		panel.Margin(8, 0, 0, 0).Width(300).Padding(14).Radius(8).Background(k.panel).Border(1, k.panelBorder).
-			Shadow(0, 12, 32, 0, k.shadow).Gap(12)
-		a.hostPanel(c, k, name, glyph)
-	})
-}
-
-func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
-	h := a.hello.Host
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(38, 38).Radius(6).Background(k.tile).Center().Children(func() {
-			ui.Icon(c, icon(glyph)).Size(22, 22).TextColor(k.tileFg)
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, name).FontSize(14).FontWeight(700).TextColor(k.text).SingleLine().Ellipsis("…")
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(7, 7).Radius(4).Background(k.busy)
-				ui.Text(c, thisMachine()+" · connected").FontSize(12).TextColor(k.textFaint)
+		ui.Icon(func() *ui.SVG { _, _, glyph := host(); return icon(glyph) }).Style(s.Width(18), s.Height(18),
+			s.TextColor(func() s.Color { return a.k().textMuted }))
+		ui.Column().Style(s.MinWidth(0)).Children(func() {
+			ui.Text(func() string { name, _, _ := host(); return name }).Style(s.FontSize(13.5), s.FontWeight(700),
+				s.TextColor(func() s.Color { return a.k().text.Alpha(0.85) }), s.SingleLine(true))
+			ui.Show(func() bool { _, model, _ := host(); return model != "" }, func() {
+				ui.Text(func() string { _, model, _ := host(); return model }).Style(s.FontSize(11.5),
+					s.TextColor(func() s.Color { return a.k().textFaint }), s.SingleLine(true))
 			})
 		})
 	})
-	ui.Divider(c)
+	ui.PopoverBase(chip, a.hostOpen, func(panel ui.Element) {
+		panel.Style(s.Margin(8, 0, 0, 0), s.Width(300), s.Padding(14), s.Radius(8), s.Gap(12), s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				k := a.k()
+				return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadow}))
+			}))
+		name := ui.Untrack(func() string { n, _, _ := host(); return n })
+		glyph := ui.Untrack(func() string { _, _, g := host(); return g })
+		a.hostPanel(name, glyph)
+	})
+}
+
+// hostPanel tells of the machine and of the session server, as they are
+// when it opens.
+func (a *App) hostPanel(name, glyph string) {
+	k := ui.Untrack(a.k)
+	h := a.hello.Host
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Box().Style(s.Width(38), s.Height(38), s.Radius(6), s.Background(k.tile), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(icon(glyph)).Style(s.Width(22), s.Height(22), s.TextColor(k.tileFg))
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(name).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(k.busy))
+				ui.Text(thisMachine()+" · connected").Style(s.FontSize(12), s.TextColor(k.textFaint))
+			})
+		})
+	})
+	ui.Divider()
 	row := func(label, value string) {
 		if value == "" {
 			return
 		}
-		ui.Row(c).Gap(12).Children(func() {
-			ui.Text(c, label).FontSize(12.5).TextColor(k.textFaint).Width(78)
-			ui.Text(c, value).FontSize(12.5).TextColor(k.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ui.Row().Style(s.Gap(12)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12.5), s.TextColor(k.textFaint), s.Width(78))
+			ui.Text(value).Style(s.FontSize(12.5), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 		})
 	}
-	ui.Column(c).Gap(7).Children(func() {
+	ui.Column().Style(s.Gap(7)).Children(func() {
 		row("Model", h.Model)
 		row("Chip", h.Chip)
 		if h.Memory > 0 {
@@ -78,7 +98,7 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 		row("System", h.OS)
 		row("User", h.User)
 	})
-	ui.Divider(c)
+	ui.Divider()
 	sessions, running := 0, 0
 	for _, t := range a.tabs {
 		for _, p := range t.panes() {
@@ -88,12 +108,12 @@ func (a *App) hostPanel(c *ui.Context, k *colors, name, glyph string) {
 			}
 		}
 	}
-	ui.Column(c).Gap(7).Children(func() {
+	ui.Column().Style(s.Gap(7)).Children(func() {
 		row("Server", fmt.Sprintf("pid %d · up %s", a.hello.PID, roundDur(time.Since(a.hello.Started))))
 		row("Sessions", fmt.Sprintf("%d open, %d running a program", sessions, running))
 	})
-	ui.Text(c, "Sessions live in the server: quit Lex and they keep running, and come back as they were when it opens again.").
-		FontSize(11.5).TextColor(k.textFaint).LineHeight(1.35)
+	ui.Text("Sessions live in the server: quit Lex and they keep running, and come back as they were when it opens again.").
+		Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.LineHeight(1.35))
 }
 
 func roundDur(d time.Duration) string {

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,7 +28,7 @@ type animation struct {
 	// fps is how many frames a second it steps at; tile colors its tile
 	// in the tabs.
 	fps  float64
-	tile ui.Color
+	tile style.Color
 	draw func(g *grid, t float64, pal animPalette)
 }
 
@@ -445,8 +446,8 @@ func (pl *animPlayer) frame(an *animation, cols, rows int, t float64, th *theme,
 // cellSize returns the size of the terminals' cells, in DIPs: a full block
 // of their font, at their size.
 func cellSize(p *ui.Painter) (float32, float32) {
-	w, h := p.MeasureText(0, ui.Span{Text: "█", Font: termFont.Family, Size: termFont.Size})
-	return max(w, 4), max(h*termFont.LineHeight, 8)
+	l := p.ShapeText("█", style.Of(style.Font(termFont.Family), style.FontSize(termFont.Size)), 0)
+	return max(l.Width, 4), max(l.Height*termFont.LineHeight, 8)
 }
 
 // drawAnimation draws the animation of pane pn over r: its pixels, as
@@ -463,6 +464,11 @@ func (a *App) drawAnimation(p *ui.Painter, r ui.Rect, pn *Pane, th *theme) {
 	cw, ch = cw*float32(scale), ch*float32(scale)
 	t := animStill
 	if !p.Preferences().ReduceMotion {
+		// The window's clock, a tester's too, may start before the
+		// epoch: the epoch is then its first frame.
+		if now := p.Now(); now.Before(animEpoch) {
+			animEpoch = now
+		}
 		t = p.Now().Sub(animEpoch).Seconds()
 		p.AnimationFrameRate(float32(an.fps))
 	}
@@ -475,14 +481,14 @@ func (a *App) drawAnimation(p *ui.Painter, r ui.Rect, pn *Pane, th *theme) {
 	for _, gl := range g.glyphs {
 		x := r.X + float32(gl.col)*sw + (sw-cw)/2
 		y := r.Y + float32(gl.row)*sh + (sh-ch)/2
-		p.RichText(x, y, 0, ui.Span{Text: string(gl.ch), Font: termFont.Family, Size: size,
-			Color: ui.RGBA(gl.c[0], gl.c[1], gl.c[2], 1)})
+		p.RichText(x, y, 0, ui.Span{Text: string(gl.ch), Style: style.Of(style.Font(termFont.Family), style.FontSize(size),
+			style.TextColor(style.RGBA(gl.c[0], gl.c[1], gl.c[2], 1)))})
 	}
 }
 
 // animProgram is how an animation pane shows in its header and its tab.
 func animProgram(an *animation) program {
-	return program{Name: an.name, Glyph: "activity-pulse", TileBg: an.tile, TileFg: ui.Hex("#ffffff")}
+	return program{Name: an.name, Glyph: "activity-pulse", TileBg: an.tile, TileFg: style.Hex("#ffffff")}
 }
 
 // newAnimPane makes a pane that plays the animation of id.
