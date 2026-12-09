@@ -157,12 +157,14 @@ func (m *cursorMotion) step(c terminal.CursorPaint, now time.Time, still bool) {
 	}
 }
 
-// move starts a move of the cursor to cell, from where it shows now.
+// move starts a move of the cursor to cell, from where it shows now. It
+// is a jump by how far it goes from there, not from its last cell: a
+// program's output may move the cursor many times between two frames, a
+// line down and back along it.
 func (m *cursorMotion) move(cell vec, now time.Time) {
-	was := m.target
 	m.from = m.at(now)
 	m.to, m.target, m.t0, m.moved = cell, cell, now, now
-	m.jump = cell.y != was.y || abs(cell.x-was.x) > typeReach
+	m.jump = abs(cell.y-m.from.y) >= 0.5 || abs(cell.x-m.from.x) > typeReach
 	m.dur = glideType
 	if m.jump {
 		m.dur = glideJump

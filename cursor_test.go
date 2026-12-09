@@ -124,3 +124,22 @@ func TestCursorSetting(t *testing.T) {
 		t.Fatalf("Off left the cursor %q", prefs.CursorMotion)
 	}
 }
+
+// Output that moves the cursor a line down and back along it between two
+// frames makes a jump from where the cursor showed, not a typed cell.
+func TestGlideBurst(t *testing.T) {
+	m := &cursorMotion{kind: cursorGlide}
+	t0 := time.Unix(1000, 0)
+	m.step(cursorAt(14, 0), t0, false)
+	t1 := t0.Add(time.Second)
+	m.step(cursorAt(0, 1), t1, false)
+	m.step(cursorAt(9, 1), t1, false)
+	m.step(cursorAt(0, 2), t1, false)
+	m.step(cursorAt(2, 2), t1, false)
+	if !m.jump || m.dur != glideJump {
+		t.Errorf("a new prompt two lines down glides as typing (jump %v, %v)", m.jump, m.dur)
+	}
+	if got := m.at(t1); !near(got, vec{14, 0}) {
+		t.Errorf("the burst starts from %v, not where the cursor showed", got)
+	}
+}
