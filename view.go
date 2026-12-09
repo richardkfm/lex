@@ -581,7 +581,10 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 // focusable gives the pane's view the keyboard focus as the app asks
 // (focusReq), and the pane the tab's focus as its view takes it.
 func (a *App) focusable(t *Tab, p *Pane, view ui.Element) {
-	view.OnFocus(func(in bool) {
+	// The terminal's view keeps its own OnFocus, which tells it it has the
+	// focus (its cursor fills and blinks then): Lex follows the focus as it
+	// changes, beside it.
+	ui.Watch(view.Focused, func(in, _ bool) {
 		if !in {
 			return
 		}
