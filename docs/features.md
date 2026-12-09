@@ -111,6 +111,10 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   with a soft glow around it. Either glows under the text, keeps the
   cursor's shape, color and blinking, and holds still while the system
   asks for less motion.
+
+  | Glide | Phosphor |
+  | --- | --- |
+  | ![The cursor glides to a new prompt and leaves a streak](cursor-glide.gif) | ![The cursor springs to a new prompt and leaves glowing dots](cursor-phosphor.gif) |
 - **Addressable panes**, as Rex has them: a command in one pane, or a
   script or an agent such as Claude Code, lists the panes, types into
   one, presses keys in it and reads what it shows ([Addressable panes](addressable-panes.md)).
