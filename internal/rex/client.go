@@ -15,22 +15,72 @@ import (
 
 // Client is a control connection to the server.
 type Client struct {
-	conn net.Conn
+	conn net.Conn // wmu guards it
+	// dial connects to the server again, for the client's streams and,
+	// with reconnect, for the client once the connection is lost.
+	dial      func() (net.Conn, error)
+	reconnect bool
+	onStatus  func(online bool)
 
 	wmu     sync.Mutex
 	mu      sync.Mutex
 	nextID  int64
 	pending map[int64]chan Response
 	err     error
-	closed  chan struct{}
+	// up is closed while the client is connected, and replaced by an open
+	// one while it connects again; stop is closed by Close, and closed
+	// once the client is done for good.
+	up       chan struct{}
+	stop     chan struct{}
+	stopOnce sync.Once
+	closed   chan struct{}
+}
+
+// Options make a client of a server reached otherwise than through the
+// local socket, as one on another machine.
+type Options struct {
+	// Dial connects to the server: the client's control connection, and
+	// one for each stream.
+	Dial func() (net.Conn, error)
+	// Reconnect has the client dial again when its connection is lost,
+	// until it is closed, and its streams attach again: what the server
+	// prints meanwhile they show at once, as a window attaching does.
+	Reconnect bool
+	// OnStatus, when set, is called as the client loses its connection
+	// (false) and has it again (true), from a goroutine of its own.
+	OnStatus func(online bool)
+}
+
+// ErrOffline is the error of requests made while a client connects again.
+var ErrOffline = errors.New("rex: connecting to the server again")
+
+// ConnectWith connects to the server o.Dial reaches.
+func ConnectWith(o Options) (*Client, error) {
+	conn, err := o.Dial()
+	if err != nil {
+		return nil, err
+	}
+	c := newClient(conn)
+	c.dial, c.reconnect, c.onStatus = o.Dial, o.Reconnect, o.OnStatus
+	return c, nil
 }
 
 // Connect connects to the server, starting one in the background when
 // none runs.
 func Connect() (*Client, error) {
+	conn, err := dialServer()
+	if err != nil {
+		return nil, err
+	}
+	return newClient(conn), nil
+}
+
+// dialServer connects to the server's socket, starting a server in the
+// background when none runs.
+func dialServer() (net.Conn, error) {
 	conn, err := net.Dial("unix", SocketPath())
 	if err == nil {
-		return newClient(conn), nil
+		return conn, nil
 	}
 	if err := Spawn(); err != nil {
 		return nil, fmt.Errorf("rex: starting the server: %w", err)
@@ -40,7 +90,7 @@ func Connect() (*Client, error) {
 		time.Sleep(30 * time.Millisecond)
 		conn, err = net.Dial("unix", SocketPath())
 		if err == nil {
-			return newClient(conn), nil
+			return conn, nil
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("rex: connecting to the server: %w", err)
@@ -58,10 +108,16 @@ func Dial() (*Client, error) {
 }
 
 func newClient(conn net.Conn) *Client {
-	c := &Client{conn: conn, pending: map[int64]chan Response{}, closed: make(chan struct{})}
-	go c.read()
+	c := &Client{
+		conn: conn, dial: localDial, pending: map[int64]chan Response{},
+		up: make(chan struct{}), stop: make(chan struct{}), closed: make(chan struct{}),
+	}
+	close(c.up)
+	go c.read(conn)
 	return c
 }
+
+func localDial() (net.Conn, error) { return net.Dial("unix", SocketPath()) }
 
 // Executable returns the path of the running executable and when it was
 // modified last: the AppImage's, when one runs it.
@@ -95,23 +151,113 @@ func (c *Client) Restart(pid int) (*Client, error) {
 	return Connect()
 }
 
-// Closed is closed once the connection to the server is lost.
+// Closed is closed once the connection to the server is lost, or, for a
+// client that connects again, once it is closed.
 func (c *Client) Closed() <-chan struct{} { return c.closed }
 
-func (c *Client) read() {
-	r := bufio.NewReaderSize(c.conn, 1<<20)
+// Online tells whether the client is connected, rather than connecting
+// again.
+func (c *Client) Online() bool {
+	c.mu.Lock()
+	up := c.up
+	c.mu.Unlock()
+	select {
+	case <-up:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitOnline waits until the client is connected, and fails once it is
+// closed.
+func (c *Client) waitOnline() error {
+	c.mu.Lock()
+	up := c.up
+	c.mu.Unlock()
+	select {
+	case <-up:
+		return nil
+	case <-c.stop:
+		return net.ErrClosed
+	}
+}
+
+// read reads the responses of the connections the client has, one after
+// the other.
+func (c *Client) read(conn net.Conn) {
+	for {
+		err := c.readConn(conn)
+		select {
+		case <-c.stop:
+		default:
+			if c.reconnect {
+				if conn = c.redial(); conn != nil {
+					continue
+				}
+			}
+		}
+		c.mu.Lock()
+		c.err = err
+		c.mu.Unlock()
+		close(c.closed)
+		return
+	}
+}
+
+// redial dials until it connects, and returns the connection, or nil once
+// the client is closed.
+func (c *Client) redial() net.Conn {
+	c.mu.Lock()
+	c.up = make(chan struct{})
+	c.mu.Unlock()
+	if c.onStatus != nil {
+		c.onStatus(false)
+	}
+	wait := 250 * time.Millisecond
+	for {
+		conn, err := c.dial()
+		if err == nil {
+			c.wmu.Lock()
+			c.conn = conn
+			c.wmu.Unlock()
+			select {
+			case <-c.stop: // closed while dialing
+				conn.Close()
+				return nil
+			default:
+			}
+			c.mu.Lock()
+			close(c.up)
+			c.mu.Unlock()
+			if c.onStatus != nil {
+				c.onStatus(true)
+			}
+			return conn
+		}
+		select {
+		case <-c.stop:
+			return nil
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 5*time.Second)
+	}
+}
+
+// readConn reads the responses of conn until it fails, and then fails
+// the requests waiting.
+func (c *Client) readConn(conn net.Conn) error {
+	r := bufio.NewReaderSize(conn, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			c.mu.Lock()
-			c.err = err
 			for id, ch := range c.pending {
 				ch <- Response{ID: id, Error: "connection to the server lost"}
 				delete(c.pending, id)
 			}
 			c.mu.Unlock()
-			close(c.closed)
-			return
+			return err
 		}
 		var res Response
 		if json.Unmarshal(line, &res) != nil {
@@ -135,6 +281,12 @@ func (c *Client) call(req Request, out any) error {
 		c.mu.Unlock()
 		return errors.New("rex: connection to the server lost")
 	}
+	select {
+	case <-c.up:
+	default:
+		c.mu.Unlock()
+		return ErrOffline
+	}
 	c.nextID++
 	req.ID = c.nextID
 	c.pending[req.ID] = ch
@@ -144,6 +296,9 @@ func (c *Client) call(req Request, out any) error {
 	_, err := c.conn.Write(append(b, '\n'))
 	c.wmu.Unlock()
 	if err != nil {
+		c.mu.Lock()
+		delete(c.pending, req.ID)
+		c.mu.Unlock()
 		return err
 	}
 	var res Response
@@ -210,11 +365,20 @@ func (c *Client) Capture(ref string, lines int, all bool) (cp Capture, err error
 
 func (c *Client) Shutdown() error { return c.call(Request{Op: "shutdown"}, nil) }
 
-func (c *Client) Close() error { return c.conn.Close() }
+// Close closes the connection; the sessions go on.
+func (c *Client) Close() error {
+	c.stopOnce.Do(func() { close(c.stop) })
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.conn.Close()
+}
 
 // Stream is a session attached to, for a terminal's Conn: it attaches
 // once it knows the size of the screen, from the first Resize, or after
-// a moment at the size it had last.
+// a moment at the size it had last. The stream of a client that connects
+// again attaches again once the client did, while its session lives: it
+// resets the terminal, which the session's screen is drawn on anew, and
+// what is typed meanwhile is dropped rather than typed late.
 type Stream struct {
 	c        *Client
 	sid      string
@@ -224,6 +388,10 @@ type Stream struct {
 	conn     net.Conn
 	err      error
 	closed   bool
+	// attached tells that the stream attached once; replay is what Read
+	// returns before what the session prints, after it attached again.
+	attached bool
+	replay   []byte
 	// cols and rows are the terminal's size; sentCols and sentRows the
 	// size the server was told last.
 	cols, rows         int
@@ -233,6 +401,11 @@ type Stream struct {
 	// prints, from the reading goroutine.
 	OnData func(n int)
 }
+
+// resetTerminal resets the terminal a stream that attached again shows,
+// before the session's screen is drawn on it: its modes, its screen and
+// its scrollback, which the snapshot brings back.
+const resetTerminal = "\x1bc\x1b[3J"
 
 // Stream returns a stream of the session sid, which attaches lazily.
 func (c *Client) Stream(sid string, cols, rows int) *Stream {
@@ -245,27 +418,41 @@ func (c *Client) Stream(sid string, cols, rows int) *Stream {
 	return s
 }
 
+// dialAttach connects to the server and attaches to the session.
+func (s *Stream) dialAttach(cols, rows int) (net.Conn, error) {
+	conn, err := s.c.dial()
+	if err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
+	if _, err = conn.Write(append(b, '\n')); err == nil {
+		err = readOK(conn)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 // attach attaches to the session at the terminal's size, once.
 func (s *Stream) attach() {
+	s.mu.Lock()
+	attached := s.attached
+	s.mu.Unlock()
+	if attached {
+		return // and does not wait on an attach to come
+	}
 	s.attachMu.Lock()
 	defer s.attachMu.Unlock()
 	s.mu.Lock()
-	if s.conn != nil || s.err != nil || s.closed {
+	if s.conn != nil || s.err != nil || s.closed || s.attached {
 		s.mu.Unlock()
 		return
 	}
 	cols, rows := s.cols, s.rows
 	s.mu.Unlock()
-	conn, err := net.Dial("unix", SocketPath())
-	if err == nil {
-		b, _ := json.Marshal(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
-		if _, err = conn.Write(append(b, '\n')); err == nil {
-			err = readOK(conn)
-		}
-		if err != nil {
-			conn.Close()
-		}
-	}
+	conn, err := s.dialAttach(cols, rows)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -277,9 +464,68 @@ func (s *Stream) attach() {
 	if err != nil {
 		s.err = err
 	} else {
-		s.conn, s.sentCols, s.sentRows = conn, cols, rows
+		s.conn, s.sentCols, s.sentRows, s.attached = conn, cols, rows, true
 	}
 	s.cond.Broadcast()
+}
+
+// reattach attaches the stream again after its connection old failed, as
+// the client's did: once the client connected again, while the session
+// lives. It reports whether it did. Only the reading goroutine calls it,
+// once the stream attached: attach does nothing then.
+func (s *Stream) reattach(old net.Conn) bool {
+	old.Close()
+	s.mu.Lock()
+	if s.conn == old {
+		s.conn = nil
+	}
+	s.mu.Unlock()
+	for {
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if closed || s.c.waitOnline() != nil {
+			return false
+		}
+		infos, err := s.c.List()
+		if err != nil {
+			// The client lost its connection again, or has yet to see
+			// that it lost it.
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		if !liveSession(infos, s.sid) {
+			return false
+		}
+		s.mu.Lock()
+		cols, rows := s.cols, s.rows
+		s.mu.Unlock()
+		conn, err := s.dialAttach(cols, rows)
+		if err != nil {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			conn.Close()
+			return false
+		}
+		s.conn, s.sentCols, s.sentRows = conn, cols, rows
+		s.replay = []byte(resetTerminal)
+		s.cond.Broadcast()
+		s.mu.Unlock()
+		return true
+	}
+}
+
+func liveSession(infos []SessionInfo, sid string) bool {
+	for _, in := range infos {
+		if in.ID == sid {
+			return !in.Exited
+		}
+	}
+	return false
 }
 
 // sync tells the server the terminal's size, once attached, when it was
@@ -339,18 +585,51 @@ func (s *Stream) wait() (net.Conn, error) {
 }
 
 func (s *Stream) Read(p []byte) (int, error) {
-	conn, err := s.wait()
-	if err != nil {
-		return 0, err
+	for {
+		conn, err := s.wait()
+		if err != nil {
+			return 0, err
+		}
+		s.mu.Lock()
+		if len(s.replay) > 0 {
+			n := copy(p, s.replay)
+			s.replay = s.replay[n:]
+			s.mu.Unlock()
+			return n, nil
+		}
+		s.mu.Unlock()
+		n, err := conn.Read(p)
+		if n > 0 && s.OnData != nil {
+			s.OnData(n)
+		}
+		if err == nil || n > 0 {
+			return n, err
+		}
+		if !s.c.reconnect || !s.reattach(conn) {
+			s.mu.Lock()
+			if s.err == nil {
+				s.err = err
+			}
+			s.mu.Unlock()
+			return 0, err
+		}
 	}
-	n, err := conn.Read(p)
-	if n > 0 && s.OnData != nil {
-		s.OnData(n)
-	}
-	return n, err
 }
 
+// Write types p into the session. The stream of a client that connects
+// again drops it while it attaches again.
 func (s *Stream) Write(p []byte) (int, error) {
+	if s.c.reconnect {
+		s.mu.Lock()
+		conn, attached, closed := s.conn, s.attached, s.closed
+		s.mu.Unlock()
+		if attached && !closed {
+			if conn != nil {
+				conn.Write(p)
+			}
+			return len(p), nil
+		}
+	}
 	conn, err := s.wait()
 	if err != nil {
 		return 0, err
