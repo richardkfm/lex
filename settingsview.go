@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -419,6 +420,19 @@ func (a *App) textSettings() {
 		func(i int) { a.changeSettings(func(s *settings) { s.Cursor = shapes[i] }) })
 	a.toggleRow("Blinking cursor", "", func() bool { return !prefs.NoBlink },
 		func() { a.changeSettings(func(s *settings) { s.NoBlink = !s.NoBlink }) })
+	a.segmented("Animated cursor", []string{"Off", "Glide", "Phosphor"},
+		func() int { a.watch(); return max(slices.Index(cursorMotions, prefs.CursorMotion), 0) },
+		func(i int) { a.changeSettings(func(s *settings) { s.CursorMotion = cursorMotions[i] }) })
+	ui.Text(func() string {
+		a.watch()
+		switch prefs.CursorMotion {
+		case cursorGlide:
+			return "The cursor slides from cell to cell, and leaves a streak on a jump."
+		case cursorPhosphor:
+			return "The cursor rides a spring, leaves a trail of glowing dots, and lights the text around it."
+		}
+		return "The cursor moves as you type, and holds still while the system asks for less motion."
+	}).Style(s.FontSize(11.5), s.Margin(-6, 0, 0, 0), a.faintColor())
 	a.toggleRow("Ligatures", "The font's coding ligatures, as → ≠ ≥, where it has them", func() bool { return !prefs.NoLigatures },
 		func() { a.changeSettings(func(s *settings) { s.NoLigatures = !s.NoLigatures }) })
 	a.separator()

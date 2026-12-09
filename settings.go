@@ -69,6 +69,9 @@ type settings struct {
 	// when empty. NoBlink keeps it from blinking.
 	Cursor  string `json:"cursor,omitempty"`
 	NoBlink bool   `json:"noBlink,omitempty"`
+	// CursorMotion animates the cursor, "glide" or "phosphor" (cursor.go):
+	// the terminals' own cursor when empty.
+	CursorMotion string `json:"cursorMotion,omitempty"`
 	// NoLigatures turns off the font's coding ligatures (-> != >=).
 	NoLigatures bool `json:"noLigatures,omitempty"`
 	// NoNotify keeps a long command that finishes while the window is in
@@ -257,6 +260,7 @@ func applyFont() {
 // changeSettings changes the settings with fn, keeps them, and shows
 // them in every pane at once.
 func (a *App) changeSettings(fn func(*settings)) {
+	motion := prefs.CursorMotion
 	fn(&prefs)
 	prefs.FontSize = min(max(prefs.FontSize, 8), 32)
 	applyFont()
@@ -269,6 +273,9 @@ func (a *App) changeSettings(fn func(*settings)) {
 				p.term.SetFont(termFont)
 				p.term.SetTheme(light, dark)
 				p.term.Feed(cursor)
+				if prefs.CursorMotion != motion {
+					p.term.SetCursorPainter(cursorPainter())
+				}
 			}
 		}
 	}
