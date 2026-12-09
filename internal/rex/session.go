@@ -5,7 +5,6 @@ package rex
 import (
 	"bytes"
 	"errors"
-	"io"
 	"net"
 	"os"
 	"strings"
@@ -13,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/plugins/terminal"
+	"lex/internal/vt"
 )
 
 // scrollback is about how many bytes of output a session keeps above its
@@ -28,11 +27,11 @@ type session struct {
 	p       *pty
 
 	mu sync.Mutex
-	// vt is the session's screen, kept by the terminal emulator of the
-	// app's terminals without a view: a window attaching gets a snapshot
-	// of it at its size, as the session shows it now.
-	vt         *terminal.Terminal
-	vtIn       *io.PipeWriter
+	// vt is the session's screen, kept by libghostty-vt, the emulator of
+	// the app's terminals, without a view (internal/vt): a window
+	// attaching gets a snapshot of it at its size, as the session shows
+	// it now.
+	vt         *vt.Terminal
 	output     uint64
 	modes      modes
 	bells      atomic.Int64
@@ -100,16 +99,14 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		clients: map[*attached]struct{}{},
 		cols:    cols, rows: rows, done: make(chan struct{}),
 	}
-	// The emulator's Conn reads nothing, and what it would answer programs
-	// is dropped: the windows' terminals answer them.
-	pr, pw := io.Pipe()
-	vt, err := terminal.New(terminal.Options{Conn: discard{pr}, Scrollback: scrollback, OnBell: func() { s.bells.Add(1) }})
+	// What the emulator would answer programs is dropped: the windows'
+	// terminals answer them.
+	term, err := vt.New(cols, rows, scrollback, func() { s.bells.Add(1) })
 	if err != nil {
 		p.hangup()
 		return nil, err
 	}
-	vt.Resize(cols, rows)
-	s.vt, s.vtIn = vt, pw
+	s.vt = term
 	read := make(chan struct{})
 	go func() {
 		s.read()
@@ -133,7 +130,6 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		clear(s.clients)
 		s.mu.Unlock()
 		close(s.done)
-		s.vtIn.Close()
 		s.vt.Close()
 	}()
 	return s, nil
@@ -429,10 +425,20 @@ func (s *session) info() SessionInfo {
 	return in
 }
 
-// discard is the Conn of a session's emulator: it reads from a pipe that
-// closes with the session, and drops what it writes.
-type discard struct{ r *io.PipeReader }
+// LibraryPath is the libghostty-vt the server loads, which the app sets
+// from where MyGo's terminal finds it; when empty, the server takes the
+// one $MYGO_GHOSTTY_VT names or the one next to the executable, as
+// lex-server does on a remote machine.
+var LibraryPath string
 
-func (d discard) Read(p []byte) (int, error)  { return d.r.Read(p) }
-func (d discard) Write(p []byte) (int, error) { return len(p), nil }
-func (d discard) Close() error                { return d.r.Close() }
+// loadVT loads libghostty-vt, the sessions' emulator.
+func loadVT() error {
+	path := LibraryPath
+	if path == "" {
+		var err error
+		if path, err = vt.Find(); err != nil {
+			return err
+		}
+	}
+	return vt.Load(path)
+}

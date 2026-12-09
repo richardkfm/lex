@@ -47,6 +47,23 @@ jobs:
         run: sh tools/natives.sh linux-amd64 windows-amd64
       - run: go vet ./...
       - run: go test ./...
+      # lex-server is the session server alone, which Lex is to put on
+      # remote machines: it binds libghostty-vt itself (internal/vt) so
+      # as not to link MyGo's UI, and stays under 4 MiB.
+      - name: Keep lex-server light
+        if: runner.os == 'Linux'
+        run: |
+          if go list -deps ./cmd/lex-server | grep -q egoist/mygo; then
+            echo "::error::lex-server links MyGo"
+            exit 1
+          fi
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/lex-server" ./cmd/lex-server
+          size=$(stat -c %s "$RUNNER_TEMP/lex-server")
+          echo "lex-server: $size bytes"
+          if [ "$size" -ge 4194304 ]; then
+            echo "::error::lex-server is $size bytes, over 4 MiB"
+            exit 1
+          fi
 
   # On its own, so that a failure on macOS, which is experimental, holds up
   # neither the Windows and Linux builds nor their release.
