@@ -410,3 +410,37 @@ func TestSettingsPanel(t *testing.T) {
 		t.Errorf("Reset left the text size at %v", prefs.FontSize)
 	}
 }
+
+// TestTerminalTakesFocus checks that the terminal hears that it has the
+// focus, beside the pane following it: its block cursor fills, where a
+// terminal that thinks it has none draws its outline.
+func TestTerminalTakesFocus(t *testing.T) {
+	saved := prefs
+	t.Cleanup(func() { prefs = saved })
+	prefs = settings{FontSize: defaultFontSize, NoBlink: true}
+	applyFont()
+	a, tt := newTestApp(t)
+	tt.SetFocused(true)
+	p := a.tab().Focus
+	waitFor(t, tt, "the shell", func() bool { return p.term != nil && strings.Contains(p.term.Text(), testShell.prompt) })
+	if err := tt.Focus("Terminal"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	b := p.bounds()
+	img := tt.Image()
+	accent := colorsFor(true).accent
+	lit := 0
+	for y := int(b.Y + headerH); y < int(b.Y+b.H); y++ {
+		for x := int(b.X); x < int(b.X+b.W); x++ {
+			c := img.RGBAAt(x, y)
+			d := func(u, v uint8) int { return max(int(u)-int(v), int(v)-int(u)) }
+			if d(c.R, accent.R) < 24 && d(c.G, accent.G) < 24 && d(c.B, accent.B) < 24 {
+				lit++
+			}
+		}
+	}
+	if w, h := termFont.Size*0.5, termFont.Size; float32(lit) < w*h {
+		t.Errorf("the focused terminal's cursor lights %d pixels: an outline, as if it had no focus", lit)
+	}
+}
