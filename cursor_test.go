@@ -13,7 +13,7 @@ import (
 func cursorAt(x, y float32) terminal.CursorPaint {
 	cell := ui.Rect{X: 4 + x*10, Y: 4 + y*20, W: 10, H: 20}
 	return terminal.CursorPaint{Shown: true, Focused: true, Cell: cell, Rect: cell,
-		Grid: ui.Rect{X: 4, Y: 4, W: 800, H: 400}, Cells: ui.Size{Width: 10, Height: 20}}
+		Grid: ui.Rect{X: 4, Y: 4, W: 800, H: 400}, CellSize: ui.Size{Width: 10, Height: 20}}
 }
 
 func near(a, b vec) bool { return a.sub(b).len() < 0.01 }
@@ -89,7 +89,7 @@ func TestPhosphor(t *testing.T) {
 	}
 	// A new grid, as the font grows, places the cursor at once.
 	c := cursorAt(3, 1)
-	c.Cells.Width = 12
+	c.CellSize.Width = 12
 	c.Cell.X = c.Grid.X + 3*12
 	m.step(c, now.Add(16*time.Millisecond), false)
 	if got := m.at(now); !near(got, vec{3, 1}) {

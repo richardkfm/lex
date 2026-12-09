@@ -132,13 +132,13 @@ func (m *cursorMotion) paint(p *ui.Painter, c terminal.CursorPaint) {
 // step moves the motion on to the frame at now, once a frame, and starts
 // a move as the cursor goes to another cell.
 func (m *cursorMotion) step(c terminal.CursorPaint, now time.Time, still bool) {
-	if c.Cell.W <= 0 || c.Cells.Width <= 0 || c.Cells.Height <= 0 {
+	if c.Cell.W <= 0 || c.CellSize.Width <= 0 || c.CellSize.Height <= 0 {
 		return // out of view: it stays where it was
 	}
-	cell := vec{(c.Cell.X - c.Grid.X) / c.Cells.Width, (c.Cell.Y - c.Grid.Y) / c.Cells.Height}
-	if !m.placed || still || c.Grid != m.grid || c.Cells != m.cells {
+	cell := vec{(c.Cell.X - c.Grid.X) / c.CellSize.Width, (c.Cell.Y - c.Grid.Y) / c.CellSize.Height}
+	if !m.placed || still || c.Grid != m.grid || c.CellSize != m.cells {
 		// A new grid, or no motion: the cursor is where it is.
-		m.placed, m.grid, m.cells = true, c.Grid, c.Cells
+		m.placed, m.grid, m.cells = true, c.Grid, c.CellSize
 		m.target, m.from, m.to, m.pos, m.vel = cell, cell, cell, cell, vec{}
 		m.dur, m.stepped = 0, now
 		clear(m.dots)
@@ -256,7 +256,7 @@ func (m *cursorMotion) busy(now time.Time) bool {
 // paintUnder paints what the motion leaves under the text, and reports
 // whether it still moves.
 func (m *cursorMotion) paintUnder(p *ui.Painter, c terminal.CursorPaint, now time.Time) bool {
-	cw, ch := c.Cells.Width, c.Cells.Height
+	cw, ch := c.CellSize.Width, c.CellSize.Height
 	pos := m.at(now)
 	center := ui.Point{X: c.Grid.X + (pos.x+0.5)*cw, Y: c.Grid.Y + (pos.y+0.5)*ch}
 	since := float32(now.Sub(m.moved).Seconds())
@@ -287,7 +287,7 @@ func (m *cursorMotion) paintDots(p *ui.Painter, c terminal.CursorPaint) {
 	if len(m.dots) == 0 {
 		return
 	}
-	cw, ch := c.Cells.Width, c.Cells.Height
+	cw, ch := c.CellSize.Width, c.CellSize.Height
 	second := s.Hex(prefs.themeFor(p.Theme().Dark).second)
 	r := min(cw/2, ch/4) * 0.34
 	var path ui.Path
@@ -304,9 +304,9 @@ func (m *cursorMotion) paintDots(p *ui.Painter, c terminal.CursorPaint) {
 // the tail.
 func (m *cursorMotion) streak(p *ui.Painter, c terminal.CursorPaint, tail, head vec) {
 	body := cursorBody(c, head)
-	off := vec{(body.X + body.W/2) - (c.Grid.X + head.x*c.Cells.Width), (body.Y + body.H/2) - (c.Grid.Y + head.y*c.Cells.Height)}
+	off := vec{(body.X + body.W/2) - (c.Grid.X + head.x*c.CellSize.Width), (body.Y + body.H/2) - (c.Grid.Y + head.y*c.CellSize.Height)}
 	point := func(v vec) vec {
-		return vec{c.Grid.X + v.x*c.Cells.Width + off.x, c.Grid.Y + v.y*c.Cells.Height + off.y}
+		return vec{c.Grid.X + v.x*c.CellSize.Width + off.x, c.Grid.Y + v.y*c.CellSize.Height + off.y}
 	}
 	hc, tc := point(head), point(tail)
 	d := hc.sub(tc)
@@ -349,8 +349,8 @@ func (m *cursorMotion) paintCursor(p *ui.Painter, c terminal.CursorPaint, pos ve
 // cursorBody returns what the cursor fills with its cell at pos, in
 // cells: the part of its cell the terminal's own fills.
 func cursorBody(c terminal.CursorPaint, pos vec) ui.Rect {
-	dx := c.Grid.X + pos.x*c.Cells.Width - c.Cell.X
-	dy := c.Grid.Y + pos.y*c.Cells.Height - c.Cell.Y
+	dx := c.Grid.X + pos.x*c.CellSize.Width - c.Cell.X
+	dy := c.Grid.Y + pos.y*c.CellSize.Height - c.Cell.Y
 	r := c.Rect
 	r.X += dx
 	r.Y += dy
