@@ -8,6 +8,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 )
 
 // Lex teaches Claude Code its command line, with the setting AgentSkill:
@@ -85,6 +87,31 @@ func removeAgentSkill(dir string) error {
 	return nil
 }
 
+// agentSkillMu keeps one install or removal at a time, and agentSkillOn
+// is what the last switch asked for: the settings switch it from the UI,
+// and the work runs after it, so that turning it on and off quickly
+// leaves the skill as the switch was last.
+var (
+	agentSkillMu sync.Mutex
+	agentSkillOn atomic.Bool
+)
+
+// switchAgentSkill installs the skill, or removes it, as on says, away
+// from the UI, and then calls done with why it could not, or "".
+func switchAgentSkill(on bool, done func(msg string)) {
+	agentSkillOn.Store(on)
+	go func() {
+		agentSkillMu.Lock()
+		defer agentSkillMu.Unlock()
+		on := agentSkillOn.Load()
+		msg := ""
+		if err := syncAgentSkill(on); err != nil {
+			msg = "Lex could not " + map[bool]string{true: "install", false: "remove"}[on] + " the skill: " + err.Error()
+		}
+		done(msg)
+	}()
+}
+
 // syncAgentSkill installs the skill, or removes it, as on says.
 func syncAgentSkill(on bool) error {
 	dir, err := agentSkillDir()
@@ -103,9 +130,9 @@ func refreshAgentSkill() {
 	if !prefs.AgentSkill {
 		return
 	}
-	go func() {
-		if err := syncAgentSkill(true); err != nil {
-			log.Printf("the Claude Code skill: %v", err)
+	switchAgentSkill(true, func(msg string) {
+		if msg != "" {
+			log.Print(msg)
 		}
-	}()
+	})
 }

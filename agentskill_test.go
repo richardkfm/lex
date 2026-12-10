@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"lex/internal/cli"
@@ -118,13 +119,37 @@ func TestAgentSkillSetting(t *testing.T) {
 	}
 	waitFor(t, tt, "the skill installed", exists)
 	click("Claude Code skill")
-	waitFor(t, tt, "the skill removed", func() bool { return !exists() })
+	// The removal ends with the skill's directory.
+	waitFor(t, tt, "the skill removed", func() bool { _, err := os.Stat(filepath.Dir(path)); return os.IsNotExist(err) })
 
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	os.WriteFile(path, []byte("my own"), 0o644)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("my own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	click("Claude Code skill")
 	waitFor(t, tt, "the error", func() bool { tt.Frame(); return strings.Contains(a.skillErr, "Lex did not write") })
 	if b, _ := os.ReadFile(path); string(b) != "my own" {
 		t.Errorf("the user's skill became %q", b)
+	}
+}
+
+// TestSwitchAgentSkill turns the skill on and off at once, many times:
+// the skill ends as the last switch was.
+func TestSwitchAgentSkill(t *testing.T) {
+	claude := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+	path := filepath.Join(claude, "skills", "lex-panes", "SKILL.md")
+	for _, last := range []bool{true, false} {
+		var wg sync.WaitGroup
+		for i := range 20 {
+			wg.Add(1)
+			switchAgentSkill((i%2 == 1) == last, func(string) { wg.Done() })
+		}
+		wg.Wait()
+		if _, err := os.Stat(path); (err == nil) != last {
+			t.Errorf("last switched %v: the skill is there %v", last, err == nil)
+		}
 	}
 }

@@ -119,14 +119,7 @@ func (a *App) agentSkillSettings() {
 	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to list them and send to one with lex, as \"send it to the pane on the right\" asks. Lex installs it in "+where+", and removes it when off.",
 		func() bool { return prefs.AgentSkill }, func() {
 			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
-			on := prefs.AgentSkill
-			go func() {
-				msg := ""
-				if err := syncAgentSkill(on); err != nil {
-					msg = "Lex could not " + map[bool]string{true: "install", false: "remove"}[on] + " the skill: " + err.Error()
-				}
-				a.update(func() { a.skillErr = msg })
-			}()
+			switchAgentSkill(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
 		})
 	ui.Show(func() bool { a.watch(); return a.skillErr != "" }, func() {
 		ui.Text(func() string { a.watch(); return a.skillErr }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
