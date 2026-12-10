@@ -363,6 +363,12 @@ func (c *Client) Capture(ref string, lines int, all bool) (cp Capture, err error
 	return
 }
 
+// AuthorizeKey adds the public key line key to the server user's
+// ~/.ssh/authorized_keys, if it is not there yet.
+func (c *Client) AuthorizeKey(key string) error {
+	return c.call(Request{Op: "authorize", Data: []byte(key)}, nil)
+}
+
 func (c *Client) Shutdown() error { return c.call(Request{Op: "shutdown"}, nil) }
 
 // Close closes the connection; the sessions go on.

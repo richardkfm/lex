@@ -69,6 +69,16 @@ func (a *App) view() {
 		})
 	})
 	ui.Show(func() bool { a.watch(); return a.err != "" }, a.errorBanner)
+	ui.Show(func() bool { a.watch(); return a.err == "" && a.keyOffer() != "" }, a.keyBanner)
+	// A host that dropped while the user was away logs in as its tab
+	// shows (autoLogin).
+	ui.Watch(func() int {
+		a.watch()
+		if t := a.tab(); t != nil {
+			return t.ID
+		}
+		return 0
+	}, func(int, int) { a.autoLogin() })
 	a.shortcuts()
 	a.palette()
 	// The window's title, which the Window menu and Mission Control show,

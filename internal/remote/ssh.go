@@ -2,7 +2,6 @@ package remote
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -43,14 +42,31 @@ type process struct {
 // what the script reads; otherwise the process's in is a pipe to it.
 func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 	name, args := sshCommand()
+	l.mu.Lock()
+	asks, identity := l.tryAsks, l.identity
+	l.mu.Unlock()
 	// Options on the command line win over ~/.ssh/config: BatchMode,
-	// as there is no terminal to ask in, and a bound on connecting.
-	// Every other setting stays the user's. "--" keeps the host from
-	// being taken for an option; sh runs the script whatever the login
-	// shell is, fish or csh included.
-	args = append(args, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-		"--", l.host, "sh -c '"+script+"'")
+	// unless the user started the try, so that ssh asks nothing out of
+	// the blue, and a bound on connecting. Every other setting stays
+	// the user's. "--" keeps the host from being taken for an option;
+	// sh runs the script whatever the login shell is, fish or csh
+	// included.
+	args = append(args, "-T", "-o", "ConnectTimeout=15")
+	var env []string
+	if asks {
+		var err error
+		if env, err = l.askEnv(); err != nil {
+			return nil, err
+		}
+	} else {
+		args = append(args, "-o", "BatchMode=yes")
+	}
+	if identity != "" {
+		args = append(args, "-i", identity)
+	}
+	args = append(args, "--", l.host, "sh -c '"+script+"'")
 	cmd := exec.Command(name, args...)
+	cmd.Env = env
 	cmd.SysProcAttr = hidden()
 	p := &process{cmd: cmd, stderr: &tail{}}
 	cmd.Stderr = p.stderr
@@ -162,90 +178,96 @@ func (l *Link) marker(p *process) (string, error) {
 		}
 		ch <- result{"", errors.New("the machine printed too much before Lex's answer")}
 	}()
-	t := time.NewTimer(markerTimeout)
-	defer t.Stop()
-	select {
-	case r := <-ch:
-		return r.line, r.err
-	case <-t.C:
-		p.stop()
-		return "", errors.New("ssh took too long to log in")
-	case <-l.done:
-		p.stop()
-		return "", ErrClosed
+	// The time to log in runs while ssh asks the user nothing.
+	left := markerTimeout
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case r := <-ch:
+			return r.line, r.err
+		case <-tick.C:
+			if l.asking() {
+				continue
+			}
+			if left -= time.Second; left > 0 {
+				continue
+			}
+			p.stop()
+			return "", errors.New("ssh took too long to log in")
+		case <-l.done:
+			p.stop()
+			return "", ErrClosed
+		}
 	}
 }
 
 // connect runs ssh and the bridge on the machine, first putting the
-// server there when it lacks this Lex's.
+// server there, in the same ssh, when it lacks this Lex's.
 func (l *Link) connect() (*mux.Session, *process, error) {
 	srv, err := l.servers()
 	if err != nil {
 		return nil, nil, &stopError{err: err}
 	}
-	for installed := false; ; installed = true {
-		p, err := l.start(probeScript(srv), nil)
-		if err != nil {
+	p, err := l.start(probeScript(srv), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, err := l.marker(p)
+	if err != nil {
+		if errors.Is(err, ErrClosed) {
 			return nil, nil, err
 		}
-		m, err := l.marker(p)
-		if err != nil {
-			if errors.Is(err, ErrClosed) {
-				return nil, nil, err
-			}
-			return nil, nil, p.failed(err)
-		}
-		word, arg, _ := strings.Cut(m, " ")
-		switch word {
-		case "lex-ok":
-			return mux.New(p.conn(), true, nil), p, nil
-		case "lex-unsupported":
-			p.stop()
-			return nil, nil, &stopError{err: fmt.Errorf("%s is %s: Lex's server runs on Linux, on x86-64 and arm64", l.host, arg)}
-		case "lex-install":
-			p.stop()
-			arch := goarch(arg)
-			l.mu.Lock()
-			b, download := l.bundles[arch], l.download
-			l.mu.Unlock()
-			if b == nil {
-				return nil, nil, &stopError{
-					err:  fmt.Errorf("this Lex has no server for %s, a Linux %s machine", l.host, arg),
-					need: &Need{Arch: arch},
-				}
-			}
-			if b.fetch != nil && !download && !b.cached(l.o.Cache) {
-				return nil, nil, &stopError{
-					err:  fmt.Errorf("%s is a Linux %s machine: Lex downloads its server for it once you allow it", l.host, arg),
-					need: &Need{Arch: arch, URL: b.fetch.URL, Size: b.fetch.Size},
-				}
-			}
-			if installed {
-				return nil, nil, fmt.Errorf("the server put on %s is not there", l.host)
-			}
-			if err := l.install(b); err != nil {
-				return nil, nil, err
-			}
-		default:
-			p.stop()
-			return nil, nil, fmt.Errorf("%s answered %q", l.host, m)
-		}
+		return nil, nil, p.failed(err)
 	}
+	word, arg, _ := strings.Cut(m, " ")
+	switch word {
+	case "lex-ok":
+		return mux.New(p.conn(), true, nil), p, nil
+	case "lex-unsupported":
+		p.stop()
+		return nil, nil, &stopError{err: fmt.Errorf("%s is %s: Lex's server runs on Linux, on x86-64 and arm64", l.host, arg)}
+	case "lex-install":
+		if err := l.install(p, goarch(arg), arg); err != nil {
+			p.stop()
+			return nil, nil, err
+		}
+		return mux.New(p.conn(), true, nil), p, nil
+	}
+	p.stop()
+	return nil, nil, fmt.Errorf("%s answered %q", l.host, m)
 }
 
-// install puts the server on the machine.
-func (l *Link) install(b *bundle) error {
+// install sends the probe p the server for arch, and waits for its
+// bridge.
+func (l *Link) install(p *process, arch, machine string) error {
+	l.mu.Lock()
+	b, download := l.bundles[arch], l.download
+	l.mu.Unlock()
+	if b == nil {
+		return &stopError{
+			err:  fmt.Errorf("this Lex has no server for %s, a Linux %s machine", l.host, machine),
+			need: &Need{Arch: arch},
+		}
+	}
+	if b.fetch != nil && !download && !b.cached(l.o.Cache) {
+		return &stopError{
+			err:  fmt.Errorf("%s is a Linux %s machine: Lex downloads its server for it once you allow it", l.host, machine),
+			need: &Need{Arch: arch, URL: b.fetch.URL, Size: b.fetch.Size},
+		}
+	}
 	tgz, err := l.archive(b)
 	if err != nil {
 		return err
 	}
-	p, err := l.start(installScript(b.id), bytes.NewReader(tgz))
-	if err != nil {
-		return err
+	l.mu.Lock()
+	l.installs++
+	l.mu.Unlock()
+	if _, err := fmt.Fprintf(p.in, "%s %d\n", b.id, len(tgz)); err == nil {
+		_, err = p.in.Write(tgz)
 	}
 	m, err := l.marker(p)
-	if err == nil && m == "lex-installed" {
-		p.wait()
+	if err == nil && m == "lex-ok" {
 		return nil
 	}
 	if errors.Is(err, ErrClosed) {

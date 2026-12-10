@@ -459,9 +459,13 @@ const (
 )
 
 // probeScript runs the bridge of the server for the machine's
-// architecture, when it is there: "lex-ok", then the bridge's streams.
-// Otherwise it says "lex-install <uname -m>", or "lex-unsupported
-// <uname -sm>" on a machine other than Linux.
+// architecture: "lex-ok", then the bridge's streams. When the server is
+// not there, it says "lex-install <uname -m>", reads "<id> <length>" and
+// the server's archive, as Pack makes it, and installs it: it unpacks
+// it, checks that it runs, moves it into place, deletes the servers of
+// other builds that no process runs from, then runs its bridge, all in
+// the one ssh, which logs in once. A machine other than Linux says
+// "lex-unsupported <uname -sm>".
 func probeScript(srv map[string]*bundle) string {
 	id := func(arch string) string {
 		if b := srv[arch]; b != nil {
@@ -469,32 +473,26 @@ func probeScript(srv map[string]*bundle) string {
 		}
 		return "none"
 	}
+	bridge := `echo lex-ok; LEX_DIR=` + stateDir + ` exec "$d/lex-server" bridge`
 	return strings.Join([]string{
 		`b=` + serverBase,
 		`case "$(uname -sm)" in "Linux x86_64") d="$b/` + id("amd64") + `";; "Linux aarch64"|"Linux arm64"|"Linux armv8l") d="$b/` + id("arm64") + `";; *) echo "lex-unsupported $(uname -sm)"; exit 0;; esac`,
-		`if [ -x "$d/lex-server" ] && [ -f "$d/libghostty-vt.so" ]; then echo lex-ok; LEX_DIR=` + stateDir + ` exec "$d/lex-server" bridge; fi`,
+		`if [ -x "$d/lex-server" ] && [ -f "$d/libghostty-vt.so" ]; then ` + bridge + `; fi`,
 		`echo "lex-install $(uname -m)"`,
-	}, "; ")
-}
-
-// exitNoRun is the install script's exit code when the server it put on
-// the machine does not run there, as with a C library older than the
-// terminal library's.
-const exitNoRun = 3
-
-// installScript unpacks the tar on its standard input as the server id,
-// checks that it runs, moves it into place, deletes the servers of other
-// builds that no process runs from, and says "lex-installed".
-func installScript(id string) string {
-	return strings.Join([]string{
-		`b=` + serverBase,
-		`d="$b/` + id + `"`,
+		`read -r id n || exit 1`,
+		`[ -n "$id" ] && [ -z "$(printf %s "$id" | tr -d 0-9a-f)" ] && [ -z "$(printf %s "$n" | tr -d 0-9)" ] || exit 1`,
+		`d="$b/$id"`,
 		`mkdir -p "$b" && t=$(mktemp -d "$b/.new.XXXXXX") || exit 1`,
-		`gzip -dc | tar -xf - -C "$t" || { rm -rf "$t"; exit 1; }`,
+		`head -c "$n" | gzip -dc | tar -xf - -C "$t" || { rm -rf "$t"; exit 1; }`,
 		`"$t/lex-server" check >/dev/null || { rm -rf "$t"; exit ` + fmt.Sprint(exitNoRun) + `; }`,
 		`{ mkdir -p "$d" && mv -f "$t/libghostty-vt.so" "$d/" && mv -f "$t/lex-server" "$d/"; } || { rm -rf "$t"; exit 1; }`,
 		`rm -rf "$t"`,
 		`for o in "$b"/*; do [ "$o" = "$d" ] && continue; u=; for p in /proc/[0-9]*/exe; do case "$(readlink "$p" 2>/dev/null)" in "$o"/*) u=1; break;; esac; done; [ -n "$u" ] || rm -rf "$o"; done`,
-		`echo lex-installed`,
+		bridge,
 	}, "; ")
 }
+
+// exitNoRun is the probe's exit code when the server it put on the
+// machine does not run there, as with a C library older than the
+// terminal library's.
+const exitNoRun = 3

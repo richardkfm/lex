@@ -41,6 +41,9 @@ const (
 	Stopped
 	// Closed: Close ended the link.
 	Closed
+	// Asking: ssh asks the user something (Status.Question), as it logs
+	// in on a try the user started.
+	Asking
 )
 
 func (s State) String() string {
@@ -53,6 +56,8 @@ func (s State) String() string {
 		return "waiting"
 	case Stopped:
 		return "stopped"
+	case Asking:
+		return "asking"
 	}
 	return "closed"
 }
@@ -70,6 +75,15 @@ type Status struct {
 	// Need, on a Stopped link, tells that the machine needs a server this
 	// Lex does not have at hand: Download or UseArchive go on.
 	Need *Need
+	// Question is what ssh asks, on an Asking link.
+	Question *Question
+	// Interactive tells that the last try could ask (Login), and Asked
+	// that it did: a try that could and failed to log in without asking
+	// had an ssh that cannot ask this way.
+	Interactive, Asked bool
+	// Password, on an Online link, tells that logging in took the user's
+	// password: a key would spare it.
+	Password bool
 }
 
 // Options configure a link.
@@ -83,6 +97,15 @@ type Options struct {
 	// Cache is the directory where the servers downloaded or given with
 	// UseArchive are kept, or "" to keep none.
 	Cache string
+	// Ask lets the first try ask the user (Status.Question), as for a
+	// tab the user just opened; later tries ask after Login.
+	Ask bool
+	// Askpass is the program ssh runs to ask, which calls AskpassMain
+	// first thing: this executable when "".
+	Askpass string
+	// Identity is a private key for ssh to offer too (-i), as one
+	// AuthorizeKey put on the machine.
+	Identity string
 	// OnStatus, when set, is called as the link's status changes, from
 	// the link's goroutine.
 	OnStatus func(Status)
@@ -118,14 +141,20 @@ type Link struct {
 	build   string // buildKey of the bundles
 	// download allows downloading the server a machine needs.
 	download bool
-	status   Status
-	sess     *mux.Session
-	cmd      *process // the ssh running the bridge, while online
-	changed  chan struct{}
-	retry    chan struct{}
-	done     chan struct{}
-	once     sync.Once
-	exited   chan struct{}
+	// ask takes ssh's questions; interactive lets the next try ask, and
+	// tryAsks the one that runs.
+	ask                  *asker
+	interactive, tryAsks bool
+	identity             string
+	installs             int // servers sent, for tests
+	status               Status
+	sess                 *mux.Session
+	cmd                  *process // the ssh running the bridge, while online
+	changed              chan struct{}
+	retry                chan struct{}
+	done                 chan struct{}
+	once                 sync.Once
+	exited               chan struct{}
 }
 
 // New starts a link to host, an ssh destination: a name of ~/.ssh/config,
@@ -135,7 +164,7 @@ func New(host string, o Options) (*Link, error) {
 		return nil, err
 	}
 	l := &Link{
-		host: host, o: o,
+		host: host, o: o, interactive: o.Ask, identity: o.Identity,
 		changed: make(chan struct{}), retry: make(chan struct{}, 1),
 		done: make(chan struct{}), exited: make(chan struct{}),
 	}
@@ -199,6 +228,22 @@ func (l *Link) Retry() {
 	}
 }
 
+// Login has the link try again at once, as Retry does, and lets that
+// try ask the user (Status.Question): for a try the user starts.
+func (l *Link) Login() {
+	l.mu.Lock()
+	l.interactive = true
+	l.mu.Unlock()
+	l.Retry()
+}
+
+// SetIdentity has the next tries offer the private key at path too.
+func (l *Link) SetIdentity(path string) {
+	l.mu.Lock()
+	l.identity = path
+	l.mu.Unlock()
+}
+
 // Reconnect drops the link, when it is up, and connects again at once:
 // for a link that seems stuck, and for tests, as a network that drops.
 func (l *Link) Reconnect() {
@@ -216,6 +261,7 @@ func (l *Link) Reconnect() {
 func (l *Link) Close() error {
 	l.once.Do(func() { close(l.done) })
 	<-l.exited
+	l.closeAsk()
 	return nil
 }
 
@@ -231,24 +277,46 @@ func (l *Link) set(st Status, s *mux.Session, cmd *process) {
 	}
 }
 
+// notify changes the status while a try runs.
+func (l *Link) notify(st Status) {
+	l.mu.Lock()
+	l.status = st
+	close(l.changed)
+	l.changed = make(chan struct{})
+	l.mu.Unlock()
+	if l.o.OnStatus != nil {
+		l.o.OnStatus(st)
+	}
+}
+
+// startTry lets this try ask when the user started it, once.
+func (l *Link) startTry() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.tryAsks, l.interactive = l.interactive, false
+	return l.tryAsks
+}
+
 // run connects, and connects again, until the link is closed.
 func (l *Link) run() {
 	defer close(l.exited)
 	wait := minWait
 	for {
-		l.set(Status{State: Connecting, Err: l.Status().Err}, nil, nil)
+		interactive := l.startTry()
+		l.set(Status{State: Connecting, Err: l.Status().Err, Interactive: interactive}, nil, nil)
 		s, cmd, err := l.connect()
+		asked, password := l.endTry()
 		if err != nil {
 			var stop *stopError
 			if errors.As(err, &stop) {
-				l.set(Status{State: Stopped, Err: err, Auth: stop.auth, Need: stop.need}, nil, nil)
+				l.set(Status{State: Stopped, Err: err, Auth: stop.auth, Need: stop.need, Interactive: interactive, Asked: asked}, nil, nil)
 				if !l.pause(0) {
 					return
 				}
 				wait = minWait
 				continue
 			}
-			l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
+			l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait), Interactive: interactive, Asked: asked}, nil, nil)
 			if !l.pause(wait) {
 				return
 			}
@@ -256,7 +324,7 @@ func (l *Link) run() {
 			continue
 		}
 		up := time.Now()
-		l.set(Status{State: Online}, s, cmd)
+		l.set(Status{State: Online, Password: password}, s, cmd)
 		go s.KeepAlive(pingInterval, pingTimeout)
 		select {
 		case <-s.Done():
