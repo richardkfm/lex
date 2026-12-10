@@ -251,7 +251,7 @@ func (a *App) tabMenu(m *ui.Menu, t *Tab) {
 	if runtime.GOOS != "darwin" {
 		mods, key = cmdNewTab.Other.Mods, cmdNewTab.Other.Key
 	}
-	m.Item("New Tab").Shortcut(mods, key).OnClick(func() { a.newTab(a.currentDir()) })
+	m.Item("New Tab").Shortcut(mods, key).OnClick(func() { a.newTabHere() })
 	m.Item("Close Tab").OnClick(func() { a.closeTab(t) })
 	m.Item("Close Other Tabs").Disabled(len(a.tabs) < 2).OnClick(func() {
 		for _, o := range slices.Clone(a.tabs) {

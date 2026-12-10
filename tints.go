@@ -149,9 +149,21 @@ type tint struct {
 	header, wash bool
 }
 
-// paneTint returns the tint of a pane, as the settings ask.
-func paneTint(k *colors, in rex.SessionInfo) tint {
-	kind := paneKind(in)
+// tint returns the tint of a pane: a pane on another machine is remote,
+// unless what runs in it is of another kind.
+func (p *Pane) tint(k *colors) tint {
+	kind := paneKind(p.info)
+	if kind == "" && p.host != "" {
+		kind = "remote"
+	}
+	return kindTint(k, kind)
+}
+
+// paneTint returns the tint of a session's pane, as the settings ask.
+func paneTint(k *colors, in rex.SessionInfo) tint { return kindTint(k, paneKind(in)) }
+
+// kindTint returns the tint of a kind of pane, as the settings ask.
+func kindTint(k *colors, kind string) tint {
 	if kind == "" || !prefs.tintOn(kind) {
 		return tint{}
 	}

@@ -133,7 +133,7 @@ func (a *App) open() {
 	a.win = win
 	if !a.restore() {
 		home, _ := os.UserHomeDir()
-		a.newTab(home)
+		a.newTab("", home)
 	}
 	a.changed()
 	go a.poll(win, client)
@@ -149,6 +149,7 @@ func (a *App) open() {
 				}
 			}
 		}
+		a.closeHosts()
 		a.client.Close()
 		a.win = nil
 	})
@@ -178,6 +179,7 @@ func (a *App) saveNow() {
 // connection, for the next window.
 func (a *App) reset() {
 	a.tabs, a.active, a.focusReq = nil, 0, nil
+	a.hosts = nil
 	a.renaming = nil
 	// The next window's view makes the signals anew, and takes the posts.
 	a.postMu.Lock()

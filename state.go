@@ -24,6 +24,9 @@ import (
 type Tab struct {
 	ID   int
 	Name string // the name the user gave it, "" to follow its panes
+	// Host is the machine its panes run on, an ssh destination, or "" for
+	// this one (hosts.go).
+	Host string
 	Root *Node
 	// Focus is the pane with the focus, and Zoom the pane that fills the
 	// tab, when one does.
@@ -83,6 +86,15 @@ type Pane struct {
 	// saved layout whose session was gone.
 	restored bool
 	startDir string
+	// host is the machine the session runs on, as its tab's Host, and home
+	// its user's home there. pending marks a pane on a host whose session
+	// it waits for the host to make or attach, and failed says why making
+	// it failed. loginFor is the host a pane running ssh logs in to.
+	host     string
+	home     string
+	pending  bool
+	failed   string
+	loginFor string
 }
 
 // App is the state of Lex's window.
@@ -91,6 +103,8 @@ type App struct {
 	client *rex.Client
 	hello  rex.Hello
 	err    string
+	// hosts are the connections to the other machines tabs run on.
+	hosts map[string]*hostConn
 
 	tabs   []*Tab
 	active int
@@ -105,6 +119,10 @@ type App struct {
 	paletteOpen  *ui.Signal[bool]
 	paletteQuery *ui.Signal[string]
 	paletteSel   *ui.Signal[int]
+	// paletteHosts turns the palette to the hosts to open a tab on, of
+	// hostList (hostsview.go).
+	paletteHosts bool
+	hostList     []string
 	hostOpen     *ui.Signal[bool]
 	settingsOpen *ui.Signal[bool]
 	renaming     *Tab
@@ -200,8 +218,12 @@ func (t *Tab) setFocus(p *Pane) {
 	t.recent = append(t.recent, p)
 }
 
-// newPane makes a pane with a new session in dir.
-func (a *App) newPane(dir string, cols, rows int) *Pane {
+// newPane makes a pane with a new session in dir, on a host, or this
+// machine for "".
+func (a *App) newPane(host, dir string, cols, rows int) *Pane {
+	if host != "" {
+		return a.remotePane(host, dir, "", cols, rows)
+	}
 	if cols <= 0 {
 		cols, rows = 80, 24
 	}
@@ -231,7 +253,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		}
 		return
 	}
-	p.stream = a.client.Stream(p.SID, cols, rows)
+	p.stream = a.clientOf(p).Stream(p.SID, cols, rows)
 	p.stream.OnData = func(int) { a.printed(p) }
 	// The terminal's callbacks change the state on the main thread.
 	update := a.update
@@ -264,6 +286,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 				if !p.closed && !a.quitting {
 					a.closePane(p)
 				}
+				if p.loginFor != "" {
+					a.loggedIn(p.loginFor)
+				}
 			})
 		},
 	})
@@ -291,10 +316,11 @@ func (a *App) ring(p *Pane) {
 	}
 }
 
-// newTab opens a tab with a shell in dir, after the active tab.
-func (a *App) newTab(dir string) *Tab {
-	t := &Tab{ID: a.id()}
-	p := a.newPane(dir, 0, 0)
+// newTab opens a tab with a shell in dir, on a host or this machine for
+// "", after the active tab.
+func (a *App) newTab(host, dir string) *Tab {
+	t := &Tab{ID: a.id(), Host: host}
+	p := a.newPane(host, dir, 0, 0)
 	t.Root = &Node{ID: a.id(), Pane: p}
 	p.Tab, p.Node = t, t.Root
 	t.setFocus(p)
@@ -306,20 +332,38 @@ func (a *App) newTab(dir string) *Tab {
 	return t
 }
 
-// currentDir returns the directory new panes open in: the focused pane's.
+// currentDir returns the directory new panes open in: the focused pane's,
+// or the home directory; "", which is the home directory, on another
+// machine.
 func (a *App) currentDir() string {
-	if t := a.tab(); t != nil && t.Focus != nil {
+	t := a.tab()
+	if t != nil && t.Focus != nil {
 		if d := t.Focus.info.Dir; d != "" {
 			return d
 		}
+	}
+	if t != nil && t.Host != "" {
+		return ""
 	}
 	home, _ := os.UserHomeDir()
 	return home
 }
 
+// currentHost returns the host new tabs open on: the active tab's.
+func (a *App) currentHost() string {
+	if t := a.tab(); t != nil {
+		return t.Host
+	}
+	return ""
+}
+
+// newTabHere opens a tab where the active tab runs, in its directory.
+func (a *App) newTabHere() { a.newTab(a.currentHost(), a.currentDir()) }
+
 // split splits the focused pane, the new pane right of it or below it.
 func (a *App) split(vertical bool) {
-	a.splitWith(vertical, func(cols, rows int) *Pane { return a.newPane(a.currentDir(), cols, rows) })
+	host := a.currentHost()
+	a.splitWith(vertical, func(cols, rows int) *Pane { return a.newPane(host, a.currentDir(), cols, rows) })
 }
 
 // splitWith splits the focused pane, the pane newPane makes, of about
@@ -361,10 +405,7 @@ func (a *App) closePane(p *Pane) {
 	if p.term != nil {
 		p.term.Close()
 	}
-	if sid := p.SID; sid != "" {
-		c := a.client
-		go c.Kill(sid)
-	}
+	a.killSession(p)
 	t := p.Tab
 	if t.Zoom == p {
 		t.Zoom = nil
@@ -415,6 +456,7 @@ func (a *App) removeTab(t *Tab) {
 	if a.renaming == t {
 		a.renaming = nil
 	}
+	a.releaseHosts()
 	if len(a.tabs) == 0 {
 		a.changed()
 		a.save()
@@ -436,9 +478,7 @@ func (a *App) closeTab(t *Tab) {
 		if p.term != nil {
 			p.term.Close()
 		}
-		if p.SID != "" {
-			go a.client.Kill(p.SID)
-		}
+		a.killSession(p)
 	}
 	a.removeTab(t)
 }
@@ -584,11 +624,26 @@ func (p *Pane) label() (name, detail string) {
 	if p.anim != "" {
 		return animationOf(p.anim).name, "Animation"
 	}
+	name, detail = p.ownLabel()
+	if p.host != "" {
+		if detail == "" {
+			return name, p.host
+		}
+		return name, p.host + ":" + detail
+	}
+	return name, detail
+}
+
+// ownLabel is label, without the host.
+func (p *Pane) ownLabel() (name, detail string) {
 	in := p.info
 	prog := programOf(in.Program)
-	dir := shortDir(in.Dir)
+	dir := p.shortDir(in.Dir)
+	if p.pending || p.failed != "" {
+		return "Shell", p.shortDir(p.startDir)
+	}
 	if in.Program == "" {
-		return in.Shell, shortDir(p.startDir)
+		return in.Shell, p.shortDir(p.startDir)
 	}
 	if in.Idle || prog.Shell {
 		name := in.Program
@@ -640,24 +695,39 @@ func sshHost(args []string) string {
 	return ""
 }
 
-// shortDir shows a directory as shells do, from ~, and only its last
-// parts when it is deep.
+// shortDir shows a directory of this machine as shells do, from ~, and
+// only its last parts when it is deep.
 func shortDir(d string) string {
+	home, _ := os.UserHomeDir()
+	return shortDirIn(d, home, filepath.Separator, samePath)
+}
+
+// shortDir shows a directory where the pane runs: on another machine, a
+// Linux one, from the home of its user there.
+func (p *Pane) shortDir(d string) string {
+	if p.host == "" {
+		return shortDir(d)
+	}
+	return shortDirIn(d, p.home, '/', func(a, b string) bool { return a == b })
+}
+
+// shortDirIn is shortDir, of a machine whose home directory is home, and
+// whose paths are of separator sep and equal as same says.
+func shortDirIn(d, home string, sep byte, same func(a, b string) bool) string {
 	if d == "" {
 		return ""
 	}
-	sep := string(filepath.Separator)
-	if home, _ := os.UserHomeDir(); home != "" {
-		if samePath(d, home) {
+	if home != "" {
+		if same(d, home) {
 			return "~"
 		}
-		if len(d) > len(home) && samePath(d[:len(home)], home) && d[len(home)] == filepath.Separator {
+		if len(d) > len(home) && same(d[:len(home)], home) && d[len(home)] == sep {
 			d = "~" + d[len(home):]
 		}
 	}
-	parts := strings.Split(d, sep)
+	parts := strings.Split(d, string(sep))
 	if len(parts) > 5 || len(d) > 48 && len(parts) > 3 {
-		return "…" + sep + strings.Join(parts[len(parts)-2:], sep)
+		return "…" + string(sep) + strings.Join(parts[len(parts)-2:], string(sep))
 	}
 	return d
 }
@@ -691,6 +761,7 @@ type savedLayout struct {
 
 type savedTab struct {
 	Name  string     `json:"name,omitempty"`
+	Host  string     `json:"host,omitempty"`
 	Root  *savedNode `json:"root"`
 	Focus int        `json:"focus"`
 	Zoom  bool       `json:"zoom,omitempty"`
@@ -728,7 +799,7 @@ func (a *App) snapshot() savedLayout {
 		return &savedNode{Vertical: n.Vertical, Ratio: n.Ratio, A: save(n.A), B: save(n.B)}
 	}
 	for _, t := range a.tabs {
-		st := savedTab{Name: t.Name, Root: save(t.Root), Zoom: t.Zoom != nil}
+		st := savedTab{Name: t.Name, Host: t.Host, Root: save(t.Root), Zoom: t.Zoom != nil}
 		st.Focus = max(slices.Index(t.panes(), t.Focus), 0)
 		l.Tabs = append(l.Tabs, st)
 	}
@@ -749,6 +820,13 @@ func (a *App) save() {
 	a.lastSave = time.Now()
 	c := a.client
 	go c.SetLayout(b)
+	// The hosts' servers keep it too, for the lex command in their panes
+	// to find the panes next to one.
+	for _, hc := range a.hosts {
+		if hc.usable() {
+			go hc.client.SetLayout(b)
+		}
+	}
 }
 
 // restore opens the tabs of the saved layout, attaching to the sessions
@@ -778,6 +856,10 @@ func (a *App) restore() bool {
 			var p *Pane
 			if s.Anim != "" {
 				p = a.newAnimPane(s.Anim)
+			} else if t.Host != "" {
+				// The host attaches it once connected, or makes its
+				// session anew.
+				p = a.remotePane(t.Host, s.Dir, s.SID, s.Cols, s.Rows)
 			} else if in, ok := live[s.SID]; ok && !used[s.SID] {
 				used[s.SID] = true
 				p = &Pane{ID: a.id(), SID: s.SID, info: in, startDir: s.Dir}
@@ -787,7 +869,7 @@ func (a *App) restore() bool {
 				if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 					dir, _ = os.UserHomeDir()
 				}
-				p = a.newPane(dir, s.Cols, s.Rows)
+				p = a.newPane("", dir, s.Cols, s.Rows)
 				p.restored = true
 			}
 			p.Tab, p.Node = t, n
@@ -802,7 +884,7 @@ func (a *App) restore() bool {
 		if st.Root == nil {
 			continue
 		}
-		t := &Tab{ID: a.id(), Name: st.Name}
+		t := &Tab{ID: a.id(), Name: st.Name, Host: st.Host}
 		t.Root = load(st.Root, t, nil)
 		ps := t.panes()
 		for _, p := range ps {
@@ -871,18 +953,21 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 			byID[in.ID] = in
 		}
 		win.Update(func() {
-			if a.win == win && a.apply(byID) {
+			if a.win == win && a.apply("", byID) {
 				a.touch()
 			}
 		})
 	}
 }
 
-// apply takes what the server said of the sessions, and tells whether
-// it changed what a pane shows.
-func (a *App) apply(byID map[string]rex.SessionInfo) (shown bool) {
+// apply takes what the server of a host said of its sessions, and tells
+// whether it changed what a pane shows.
+func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 	for ti, t := range a.tabs {
 		for _, p := range t.panes() {
+			if p.host != host || p.pending {
+				continue
+			}
 			in, ok := byID[p.SID]
 			if !ok {
 				continue
@@ -903,7 +988,7 @@ func (a *App) apply(byID map[string]rex.SessionInfo) (shown bool) {
 					prog := programOf(was.Program)
 					n := mygo.NewNotification(mygo.NotificationOptions{
 						Title: prog.Name + " finished",
-						Body:  "in " + shortDir(in.Dir),
+						Body:  "in " + p.shortDir(in.Dir),
 					})
 					n.Show()
 				}

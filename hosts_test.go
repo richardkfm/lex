@@ -1,0 +1,247 @@
+//go:build linux
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+
+	"lex/internal/remote"
+	"lex/internal/rex"
+)
+
+// fakeSSH runs the command on this machine, as a user whose home is
+// $FAKE_HOME; $FAKE_SSH_FAIL=net has it fail as ssh does when the host
+// cannot be reached (internal/remote's tests have the same).
+const fakeSSH = `#!/bin/sh
+case "$FAKE_SSH_FAIL" in
+net) echo "ssh: connect to host host port 22: Connection refused" >&2; exit 255;;
+esac
+while [ "$1" != "--" ]; do shift; done
+shift 2
+HOME="$FAKE_HOME" exec /bin/sh -c "$1"
+`
+
+var (
+	remoteOnce sync.Once
+	remoteDir  string
+	remoteErr  error
+)
+
+// remoteSetup builds the server Lex puts on machines, for this one, and
+// writes the fake ssh, once.
+func remoteSetup(t *testing.T) (servers, ssh string) {
+	t.Helper()
+	remoteOnce.Do(func() {
+		remoteDir, remoteErr = os.MkdirTemp("", "lex-servers")
+		if remoteErr != nil {
+			return
+		}
+		arch := filepath.Join(remoteDir, "servers", "linux-"+runtime.GOARCH)
+		os.MkdirAll(arch, 0o755)
+		gobin, err := exec.LookPath("go")
+		if err != nil {
+			gobin = filepath.Join(runtime.GOROOT(), "bin", "go")
+		}
+		build := exec.Command(gobin, "build", "-o", filepath.Join(arch, "lex-server"), "lex/cmd/lex-server")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := build.CombinedOutput(); err != nil {
+			remoteErr = fmt.Errorf("building lex-server: %v\n%s", err, out)
+			return
+		}
+		lib, err := terminal.LibraryPath()
+		if err != nil {
+			remoteErr = err
+			return
+		}
+		b, err := os.ReadFile(lib)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(arch, "libghostty-vt.so"), b, 0o644)
+		}
+		if err == nil {
+			err = os.WriteFile(filepath.Join(remoteDir, "ssh"), []byte(fakeSSH), 0o755)
+		}
+		remoteErr = err
+	})
+	if remoteErr != nil {
+		t.Fatal(remoteErr)
+	}
+	return filepath.Join(remoteDir, "servers"), filepath.Join(remoteDir, "ssh")
+}
+
+// newRemoteTestApp is newTestApp, with a fake machine to open tabs on.
+func newRemoteTestApp(t *testing.T) (*App, *ui.Tester) {
+	servers, ssh := remoteSetup(t)
+	home := testDir(t)
+	t.Setenv("LEX_SSH", ssh)
+	t.Setenv("LEX_REMOTE_SERVERS", servers)
+	t.Setenv("FAKE_HOME", home)
+	t.Setenv("FAKE_SSH_FAIL", "")
+	a, tt := newTestApp(t)
+	t.Cleanup(func() {
+		// End the machine's server, through a link of its own.
+		if hc := a.hosts["test-host"]; hc != nil && hc.client != nil {
+			hc.client.Shutdown()
+		}
+		a.closeHosts()
+		time.Sleep(100 * time.Millisecond)
+		os.RemoveAll(home)
+	})
+	return a, tt
+}
+
+func paneShows(p *Pane, s string) bool {
+	return p.term != nil && strings.Contains(p.term.Text(), s)
+}
+
+// A tab opened on a host runs its panes there: they show that they wait
+// for it, then a shell; one split from it runs there too; as the link
+// drops they say so, and come back with their screens; and the next
+// launch attaches to them again.
+func TestRemoteTab(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	tt.Frame()
+
+	// The palette's New Tab on Host… asks for a host, and opens a tab on
+	// the one typed.
+	a.openPalette()
+	tt.Frame()
+	tt.Type("new tab on host")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if !a.paletteHosts || !a.paletteOpen.Peek() {
+		t.Fatal("New Tab on Host… did not ask for a host")
+	}
+	tt.Type("test-host")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tab := a.tab()
+	if tab.Host != "test-host" {
+		t.Fatalf("the new tab is on %q", tab.Host)
+	}
+	p := tab.Focus
+	waitFor(t, tt, "the remote shell", func() bool { return paneShows(p, testShell.prompt) })
+	if _, detail := p.label(); !strings.HasPrefix(detail, "test-host") {
+		t.Errorf("the remote pane's label %q names no host", detail)
+	}
+	if tn := p.tint(colorsFor(true)); !tn.on || tn.chip != "Remote" {
+		t.Errorf("the remote pane's tint %+v", tn)
+	}
+	p.stream.Write([]byte("echo fi''rst\n"))
+	waitFor(t, tt, "the remote shell's output", func() bool { return paneShows(p, "first") })
+
+	// A pane split from it runs on the host too.
+	a.split(false)
+	q := tab.Focus
+	waitFor(t, tt, "the split's shell", func() bool { return paneShows(q, testShell.prompt) })
+	if q.host != "test-host" || q.SID == "" || q.SID == p.SID {
+		t.Fatalf("the split pane: host %q, session %q", q.host, q.SID)
+	}
+	tt.Advance(time.Second) // the panes settle in their new places
+
+	// The network goes, and stays away a while: the panes say so.
+	hc := a.hosts["test-host"]
+	t.Setenv("FAKE_SSH_FAIL", "net")
+	hc.link.Reconnect()
+	waitFor(t, tt, "the panes to say the host is offline", func() bool {
+		return containsText(tt.Texts(), "Lex cannot reach test-host")
+	})
+	if word, _, ok := a.hostState("test-host"); ok || word != "Offline" {
+		t.Errorf("host state %q while offline", word)
+	}
+	// It comes back, and the panes with what printed meanwhile.
+	t.Setenv("FAKE_SSH_FAIL", "")
+	if err := tt.Click("Reconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "the host to come back", func() bool { _, _, ok := a.hostState("test-host"); return ok })
+	// What is typed while the pane attaches again is dropped: type until
+	// it shows.
+	typed := time.Time{}
+	waitFor(t, tt, "the shell after the link came back", func() bool {
+		if time.Since(typed) > 500*time.Millisecond {
+			p.stream.Write([]byte("echo ag''ain\n"))
+			typed = time.Now()
+		}
+		return paneShows(p, "again")
+	})
+	waitFor(t, tt, "the overlay to go", func() bool { return !containsText(tt.Texts(), "Lex cannot reach") })
+
+	// The next launch attaches to the host's sessions.
+	a.saveNow()
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	var rt *Tab
+	for _, bt := range b.tabs {
+		if bt.Host == "test-host" {
+			rt = bt
+		}
+	}
+	if rt == nil {
+		t.Fatal("the remote tab was not restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	rp := rt.panes()
+	waitFor(t, bt, "the restored panes", func() bool {
+		return len(rp) == 2 && rp[0].SID == p.SID && rp[1].SID == q.SID && paneShows(rp[0], "again")
+	})
+	if rp[0].restored || len(b.tabs) != len(a.tabs) {
+		t.Errorf("restored %d tabs, the pane made anew: %v", len(b.tabs), rp[0].restored)
+	}
+
+	// Closing the tab ends its sessions, and the link once no tab is on
+	// the host.
+	b.closeHosts()
+	a.closeTab(tab)
+	waitFor(t, tt, "the link to go", func() bool { return a.hosts["test-host"] == nil })
+	link, err := remote.New("test-host", remote.Options{Servers: os.Getenv("LEX_REMOTE_SERVERS")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	c, err := rex.ConnectWith(rex.Options{Dial: link.Dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		c.Shutdown()
+		c.Close()
+	}()
+	if infos, err := c.List(); err != nil || len(infos) != 0 {
+		t.Errorf("the host's sessions after closing their tab: %v %v", infos, err)
+	}
+}
+
+func containsText(texts []string, s string) bool {
+	for _, t := range texts {
+		if strings.Contains(t, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// A host whose server is of another Lex says so, and is not used.
+func TestHostOfAnotherLex(t *testing.T) {
+	hc := &hostConn{name: "h"}
+	a := &App{}
+	a.takeHello(hc, rex.Hello{Version: rex.ProtocolVersion + 1}, nil)
+	if hc.err == "" || !strings.Contains(hc.err, "another version of Lex") {
+		t.Errorf("err %q", hc.err)
+	}
+}

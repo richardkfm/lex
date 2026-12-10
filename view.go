@@ -159,7 +159,7 @@ func (a *App) titleBar(c *ui.Context) {
 			a.iconButton("quickopen", "Command Palette", 30, 16).Tooltip(tip("Command Palette", &cmdPalette)).
 				OnClick(a.act(a.openPalette))
 			a.iconButton("list-add", "New Tab", 30, 16).Tooltip(tip("New Tab", &cmdNewTab)).
-				OnClick(a.act(func() { a.newTab(a.currentDir()) }))
+				OnClick(a.act(func() { a.newTabHere() }))
 			a.settingsButton()
 		})
 		if ownControls {
@@ -499,7 +499,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 		}
 		// A pane of a kind to keep in mind takes its tint in its rim, and
 		// as the settings ask, in its header and over its face.
-		tn := paneTint(k, p.info)
+		tn := p.tint(k)
 		face := k.card
 		if tn.on {
 			border = tn.col.Alpha(0.5)
@@ -573,6 +573,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 					tv := terminal.View(term).Style(s.Width(s.Fill), s.Height(s.Fill))
 					a.focusable(t, p, tv)
 				})
+				a.hostOverlay(p)
 			})
 		})
 	})
@@ -624,7 +625,7 @@ func (a *App) animationView(t *Tab, p *Pane) {
 // and its buttons, which show while the pane has the focus or the
 // pointer.
 func (a *App) paneHeader(t *Tab, p *Pane, hovered *ui.Signal[bool]) {
-	tn := func() tint { return paneTint(a.k(), p.info) }
+	tn := func() tint { return p.tint(a.k()) }
 	h := ui.Row().Style(s.Height(headerH), s.Padding(0, 8, 0, 12), s.Gap(7), s.Align(s.Center), s.MinWidth(0),
 		s.Background(func() s.Color {
 			if tn := tn(); tn.header {
@@ -633,7 +634,7 @@ func (a *App) paneHeader(t *Tab, p *Pane, hovered *ui.Signal[bool]) {
 			return s.Transparent
 		}))
 	h.Draw(func(pt *ui.Painter, r ui.Rect) {
-		if tn := paneTint(colorsFor(pt.Theme().Dark), p.info); tn.header {
+		if tn := p.tint(colorsFor(pt.Theme().Dark)); tn.header {
 			pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, tn.col.Alpha(0.25), 0)
 		}
 	})

@@ -188,6 +188,19 @@ func (l *Link) Retry() {
 	}
 }
 
+// Reconnect drops the link, when it is up, and connects again at once:
+// for a link that seems stuck, and for tests, as a network that drops.
+func (l *Link) Reconnect() {
+	l.mu.Lock()
+	cmd := l.cmd
+	l.mu.Unlock()
+	if cmd != nil {
+		cmd.stop()
+		return
+	}
+	l.Retry()
+}
+
 // Close ends the link; the machine's sessions go on.
 func (l *Link) Close() error {
 	l.once.Do(func() { close(l.done) })
