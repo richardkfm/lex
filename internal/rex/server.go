@@ -58,6 +58,9 @@ func Serve() error {
 		return errors.New("rex: a server already runs")
 	}
 	defer lock.Close()
+	if err := loadVT(); err != nil {
+		return fmt.Errorf("rex: the terminal library: %w", err)
+	}
 	sock := SocketPath()
 	os.Remove(sock)
 	ln, err := net.Listen("unix", sock)

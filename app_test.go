@@ -52,6 +52,7 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	dir := testDir(t)
 	t.Setenv("LEX_DIR", dir)
 	t.Setenv("SHELL", testShell.path)
+	setServerLibrary()
 	go rex.Serve()
 	var client *rex.Client
 	for i := 0; i < 100; i++ {

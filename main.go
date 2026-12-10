@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/rex"
@@ -30,6 +31,7 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "-server" {
 		log.SetPrefix("[server] ")
+		setServerLibrary()
 		if err := rex.Serve(); err != nil {
 			log.Fatal(err)
 		}
@@ -181,6 +183,15 @@ func (a *App) reset() {
 	a.postMu.Unlock()
 	a.rev, a.dragging = nil, nil
 	a.saveDue, a.quitting, a.lastSnapshot, a.title = false, false, "", ""
+}
+
+// setServerLibrary gives the session server the libghostty-vt the
+// terminals load, which it loads itself, for its sessions' emulators: the
+// one among the app's resources, or in the natives cache under go run.
+func setServerLibrary() {
+	if path, err := terminal.LibraryPath(); err == nil {
+		rex.LibraryPath = path
+	}
 }
 
 // staleServer reports whether the server runs another build of the app
