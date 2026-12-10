@@ -67,6 +67,9 @@ type Status struct {
 	// Auth tells that ssh could not log in without asking: a password, a
 	// passphrase, a host key to accept. ssh run in a terminal can ask.
 	Auth bool
+	// Need, on a Stopped link, tells that the machine needs a server this
+	// Lex does not have at hand: Download or UseArchive go on.
+	Need *Need
 }
 
 // Options configure a link.
@@ -74,11 +77,11 @@ type Options struct {
 	// Servers is the directory holding the server Lex puts on machines:
 	// linux-amd64/ and linux-arm64/, each with lex-server and
 	// libghostty-vt.so, or in their place linux-<arch>.json, a Manifest
-	// of one to download. A machine of an architecture it lacks is
-	// Stopped.
+	// of one to download. A machine of an architecture it lacks, or
+	// whose server is to download first, is Stopped with a Need.
 	Servers string
-	// Cache is the directory where the servers downloaded are kept, or ""
-	// to keep none.
+	// Cache is the directory where the servers downloaded or given with
+	// UseArchive are kept, or "" to keep none.
 	Cache string
 	// OnStatus, when set, is called as the link's status changes, from
 	// the link's goroutine.
@@ -112,14 +115,17 @@ type Link struct {
 
 	mu      sync.Mutex
 	bundles map[string]*bundle
-	status  Status
-	sess    *mux.Session
-	cmd     *process // the ssh running the bridge, while online
-	changed chan struct{}
-	retry   chan struct{}
-	done    chan struct{}
-	once    sync.Once
-	exited  chan struct{}
+	build   string // buildKey of the bundles
+	// download allows downloading the server a machine needs.
+	download bool
+	status   Status
+	sess     *mux.Session
+	cmd      *process // the ssh running the bridge, while online
+	changed  chan struct{}
+	retry    chan struct{}
+	done     chan struct{}
+	once     sync.Once
+	exited   chan struct{}
 }
 
 // New starts a link to host, an ssh destination: a name of ~/.ssh/config,
@@ -235,7 +241,7 @@ func (l *Link) run() {
 		if err != nil {
 			var stop *stopError
 			if errors.As(err, &stop) {
-				l.set(Status{State: Stopped, Err: err, Auth: stop.auth}, nil, nil)
+				l.set(Status{State: Stopped, Err: err, Auth: stop.auth, Need: stop.need}, nil, nil)
 				if !l.pause(0) {
 					return
 				}
@@ -308,6 +314,7 @@ func (l *Link) closed() bool {
 type stopError struct {
 	err  error
 	auth bool
+	need *Need
 }
 
 func (e *stopError) Error() string { return e.err.Error() }

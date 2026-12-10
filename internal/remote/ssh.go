@@ -205,9 +205,20 @@ func (l *Link) connect() (*mux.Session, *process, error) {
 		case "lex-install":
 			p.stop()
 			arch := goarch(arg)
-			b := srv[arch]
+			l.mu.Lock()
+			b, download := l.bundles[arch], l.download
+			l.mu.Unlock()
 			if b == nil {
-				return nil, nil, &stopError{err: fmt.Errorf("this Lex has no server for %s, a Linux %s machine", l.host, arg)}
+				return nil, nil, &stopError{
+					err:  fmt.Errorf("this Lex has no server for %s, a Linux %s machine", l.host, arg),
+					need: &Need{Arch: arch},
+				}
+			}
+			if b.fetch != nil && !download && !b.cached(l.o.Cache) {
+				return nil, nil, &stopError{
+					err:  fmt.Errorf("%s is a Linux %s machine: Lex downloads its server for it once you allow it", l.host, arg),
+					need: &Need{Arch: arch, URL: b.fetch.URL, Size: b.fetch.Size},
+				}
 			}
 			if installed {
 				return nil, nil, fmt.Errorf("the server put on %s is not there", l.host)

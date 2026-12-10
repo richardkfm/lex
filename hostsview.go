@@ -6,10 +6,14 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -137,9 +141,25 @@ func (a *App) hostOverlay(p *Pane) {
 			ui.Text(text).Style(s.FontSize(12.5), s.MaxWidth(420), s.LineHeight(1.4), s.TextAlign(s.Center),
 				s.TextColor(func() s.Color { return a.k().text.Alpha(0.85) }))
 			ui.Row().Style(s.Gap(8)).Children(func() {
+				need := func() *remote.Need {
+					a.watch()
+					if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped {
+						return hc.status.Need
+					}
+					return nil
+				}
+				ui.Show(func() bool { n := need(); return n != nil && n.URL != "" && !n.Failed }, func() {
+					a.textButton("Download").OnClick(a.act(func() { a.downloadServer(p.host) }))
+				})
+				ui.Show(func() bool { return need() != nil }, func() {
+					a.textButton("Choose File…").OnClick(a.act(func() { a.chooseServer(p.host) }))
+				})
 				ui.Show(func() bool {
 					a.watch()
 					hc := a.hosts[p.host]
+					if n := need(); n != nil && n.URL != "" && !n.Failed {
+						return false // Download goes on
+					}
 					return hc != nil && (hc.status.State == remote.Waiting || hc.status.State == remote.Stopped)
 				}, func() {
 					a.textButton("Reconnect").OnClick(a.act(func() { a.retryHost(p.host) }))
@@ -154,6 +174,77 @@ func (a *App) hostOverlay(p *Pane) {
 			})
 		})
 	})
+}
+
+// needSentence tells what a host needs a server for, and how to give it.
+func needSentence(name string, n *remote.Need, why string) string {
+	arch := map[string]string{"amd64": "x86-64", "arm64": "arm64"}[n.Arch]
+	if arch == "" {
+		arch = n.Arch
+	}
+	archive := "lex-server-<version>-linux-" + n.Arch + ".tar.gz"
+	switch {
+	case n.URL == "":
+		return why + "\n\nThis build of Lex has no server for Linux " + arch + " machines. Choose its archive, " +
+			archive + ", from a release of Lex."
+	case n.Failed:
+		return why + "\n\nChoose the archive yourself, " + archive + ", or try again."
+	}
+	from := n.URL
+	if u, err := url.Parse(n.URL); err == nil && u.Host != "" {
+		from = u.Host
+	}
+	size := ""
+	if n.Size > 0 {
+		size = fmt.Sprintf(" (%.1f MB)", float64(n.Size)/1e6)
+	}
+	return name + " is a Linux " + arch + " machine. Lex's packages carry the server for x86-64 machines only: " +
+		"Lex can download the one for " + arch + size + " from " + from + ", and keep it for the next machines."
+}
+
+// downloadServer lets a host's link download the server it needs.
+func (a *App) downloadServer(name string) {
+	if hc := a.hosts[name]; hc != nil {
+		hc.link.Download()
+	}
+}
+
+// chooseServer asks for an archive of the server a host needs, with the
+// system's dialog, and gives it to the host's link.
+func (a *App) chooseServer(name string) {
+	hc := a.hosts[name]
+	if hc == nil {
+		return
+	}
+	link, win := hc.link, a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      win,
+			Title:       "Choose Lex's Server for " + name,
+			ButtonLabel: "Choose",
+			Filters:     []mygo.FileFilter{{Name: "Archives", Extensions: []string{"gz", "tgz"}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		if err := useServer(link, paths[0]); err != nil {
+			mygo.Dialog.Error("Lex cannot use this file", err.Error())
+		}
+	}()
+}
+
+// useServer gives link the archive at path.
+func useServer(link *remote.Link, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tgz, err := io.ReadAll(io.LimitReader(f, 64<<20))
+	if err != nil {
+		return err
+	}
+	return link.UseArchive(tgz)
 }
 
 // remotePanel tells of a host and its session server, in the host chip's
