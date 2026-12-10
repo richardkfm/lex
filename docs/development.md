@@ -8,6 +8,7 @@ go tool mygo dev     # Lex Dev, rebuilt and restarted as the code changes
 go test ./...        # the server, and the view without a window
 go tool mygo build   # build/<os>-<arch>/: the app and its packages
 go run ./tools/mkicon  # redraw resources/icon.png
+go run ./tools/remoteserver  # build the server for remote machines into resources/remote
 sh tools/appimage.sh   # pack the Linux build as an AppImage
 sh tools/natives.sh linux-amd64 windows-amd64  # fetch the terminal library ahead, as CI does
 ```
@@ -26,6 +27,26 @@ installer needs [NSIS](https://nsis.sourceforge.io) (`apt install nsis`,
 
 `go get -tool github.com/egoist/mygo/cmd/mygo@latest` updates MyGo and its
 CLI together.
+
+## Remote sessions
+
+Lex puts `lex-server` on the machines its remote tabs run on
+([remote.md](remote.md)), from `resources/remote/` among its resources:
+`linux-amd64/` holds the server and its `libghostty-vt.so`, and
+`linux-arm64.json`, in a release, names the archive of the arm64 one to
+download. `go run ./tools/remoteserver` builds them; `resources/remote/`
+is not in git, and without it `mygo dev` and a local build open no remote
+tab. It builds `lex-server` with `CGO_ENABLED=0 -trimpath -ldflags="-s -w"`
+and takes the library from the natives cache (`tools/natives.sh`). CI
+builds it in a job of its own, which every package's build takes, and
+the release adds `lex-server-<version>-linux-arm64.tar.gz`, made with
+`-fetch arm64 -url <release download URL>`. `lex-server` stays under
+4 MiB and without MyGo: CI checks both.
+
+The tests run ssh as a script (`LEX_SSH`) that runs the command on this
+machine with another home, so they cover a whole remote tab on Linux
+without an ssh server. `LEX_REMOTE_SERVERS` names another directory of
+servers.
 
 The app keeps its state in its data directory: the server's socket and
 log, `layout.json` and `settings.json`, `bin/` with the `lex` command of the
@@ -76,7 +97,8 @@ git push origin v0.2.0
 the tag is a version (`vX.Y.Z`), tests Lex on Linux, Windows and macOS, builds the
 Windows installer, the Linux packages and the AppImage on Ubuntu, and the
 macOS disk image on a macOS runner (Apple Silicon, signed ad hoc), at the
-tag's version, and uploads them with `SHA256SUMS` to the tag's release.
+tag's version, and uploads them with `SHA256SUMS` to the tag's release,
+with the server for arm64 machines, which Lex downloads from there.
 macOS is experimental: when its tests or build fail, the release goes out
 without the disk image, with a warning in the run. When the tag has no
 release yet, it makes a draft: review it and publish it. Builds without a
@@ -99,9 +121,8 @@ of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
 | `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, the modes and keys of addressable panes (`modes.go`, `keys.go`), and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
 | `internal/cli` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names; in Lex and in `lex-server` |
 | `internal/mux` | the streams of one connection: what carries a machine's control connection and panes over ssh |
-| `internal/remote` | a link to another machine: runs the system's `ssh` and `lex-server bridge` there, puts the server there first, and connects again when the link is lost |
+| `hosts.go`, `hostsview.go` | remote tabs: a connection per host, its panes waiting while it is offline, recent hosts, and the palette's hosts, the notice over waiting panes and the host chip's popover |
+| `internal/remote` | a link to another machine: runs the system's `ssh` and `lex-server bridge` there, puts the server there first (downloading it for arm64), and connects again when the link is lost |
 | `internal/vt` | the server's binding of libghostty-vt, without MyGo: the sessions' screens, their snapshots and text; its tests hold it to MyGo's terminal |
 | `cmd/lex-server` | the session server alone, without the app (under 4 MiB, for remote machines): `-server`, `bridge`, `check`, and the command line |
-
-Not replicated: Rex's connections to servers on other machines. Lex's
-server listens on a local socket only.
+| `tools/remoteserver` | builds `lex-server` and its library into `resources/remote`, and packs the arm64 one for a release |

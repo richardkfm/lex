@@ -1,9 +1,11 @@
 name: CI
 
 # Tests Lex on Linux, Windows and macOS, and builds the Windows installer,
-# the Linux packages, the AppImage and the macOS disk image. The release
-# workflow calls it with release: true, which builds them at the tag's
-# version and uploads them to the tag's release. macOS is experimental:
+# the Linux packages, the AppImage and the macOS disk image, each with the
+# session server Lex puts on other machines (tools/remoteserver). The
+# release workflow calls it with release: true, which builds them at the
+# tag's version and uploads them to the tag's release, with the server
+# for arm64 machines that Lex downloads from there. macOS is experimental:
 # its tests and build run on their own, and a release goes out without
 # the disk image when they fail.
 
@@ -86,9 +88,49 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
+  # The session server Lex puts on other machines over ssh, built once for
+  # every package: the one for Linux x86-64 into resources/remote, which
+  # they all ship. A release also packs the one for arm64, which Lex
+  # downloads from the release as a machine first needs it, and names it
+  # with its SHA-256 in resources/remote/linux-arm64.json.
+  remote-server:
+    name: Build the remote server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/mygo/natives
+          key: mygo-natives-remote-${{ hashFiles('go.sum') }}
+          restore-keys: mygo-natives-remote-
+      - name: Download the native libraries
+        run: sh tools/natives.sh linux-amd64 linux-arm64
+      - name: Build
+        run: |
+          if [ "${{ inputs.release }}" = "true" ]; then
+            go run ./tools/remoteserver -fetch arm64 -version "${GITHUB_REF_NAME#v}" \
+              -url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" -out dist
+          else
+            go run ./tools/remoteserver
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lex-remote
+          path: resources/remote/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: inputs.release
+        with:
+          name: lex-remote-arm64
+          path: dist/
+          if-no-files-found: error
+
   build:
     name: Build Windows and Linux (amd64)
-    needs: test
+    needs: [test, remote-server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -103,6 +145,10 @@ jobs:
           restore-keys: mygo-natives-
       - name: Download the native libraries
         run: sh tools/natives.sh linux-amd64 windows-amd64
+      - uses: actions/download-artifact@v8
+        with:
+          name: lex-remote
+          path: resources/remote/
       - name: Install NSIS, for the Windows installer, and zsync, for the AppImage's updates
         run: sudo apt-get update && sudo apt-get install -y nsis zsync
       # A release is the tag's version, whatever mygo.json says, so that a
@@ -138,7 +184,7 @@ jobs:
 
   build-macos:
     name: Build macOS (arm64)
-    needs: test-macos
+    needs: [test-macos, remote-server]
     runs-on: macos-latest # Apple Silicon, and hdiutil for the disk image
     steps:
       - uses: actions/checkout@v7
@@ -152,6 +198,10 @@ jobs:
           restore-keys: mygo-natives-macos-
       - name: Download the native libraries
         run: sh tools/natives.sh darwin-arm64
+      - uses: actions/download-artifact@v8
+        with:
+          name: lex-remote
+          path: resources/remote/
       - name: Take the version from the tag
         if: inputs.release
         run: |
@@ -196,6 +246,11 @@ jobs:
         if: needs.build-macos.result == 'success'
         with:
           name: lex-macos
+          path: dist/
+      # The server for arm64 machines, which Lex downloads from the release.
+      - uses: actions/download-artifact@v8
+        with:
+          name: lex-remote-arm64
           path: dist/
       - name: Without macOS
         if: needs.build-macos.result != 'success'

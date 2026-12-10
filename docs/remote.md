@@ -1,0 +1,114 @@
+# Remote sessions
+
+A tab can run on another machine: Lex reaches it over ssh, runs its session
+server there and shows that machine's sessions in the tab. The shells, and
+the programs in them, run on the other machine and keep running when the
+link drops. That happens when the laptop sleeps, the Wi-Fi changes or Lex
+quits. When the link comes back, the panes reattach and show their screens
+as they are.
+
+## Open a tab on another machine
+
+Run **New Tab on Host…** from the command palette (Ctrl+Shift+P; on
+macOS also the Shell menu). The palette then lists:
+
+- the hosts you opened tabs on lately,
+- the `Host` entries of `~/.ssh/config`,
+- **Connect to …** with what you type, as you would type it after `ssh`:
+  a name from your config, `host` or `user@host`. For another port, give
+  the host a `Port` in `~/.ssh/config`.
+
+A remote tab shows the host in its panes' headers (`host:~/src`) and takes
+the *remote* tint. Panes split from it, and the tabs **New Tab**
+(Ctrl+Shift+T, ⌘T) opens from it, run on the same host. **This computer** in the same list
+opens a local tab again.
+
+The host chip in the title bar follows the active tab: it shows the
+machine's name and its state (*Connecting*, *Offline*…), and once
+connected, its OS. Its popover has **Reconnect** and **Disconnect**.
+
+## What you need
+
+On the other machine:
+
+- **Linux on x86-64 or arm64**, with glibc 2.27 or later (Debian 10,
+  Ubuntu 18.04, RHEL 8 and later). Not Alpine or other musl systems, and
+  not macOS or BSD yet.
+- `sh`, `gzip` and `tar`, which every such system has. No root, no
+  daemon, no open port: Lex installs nothing outside your home directory.
+
+On this computer:
+
+- **OpenSSH's `ssh`**: on Linux and macOS it is there, and Windows 10 1809
+  and later ship it (*Settings ▸ Apps ▸ Optional features ▸ OpenSSH Client*
+  when it was removed).
+- **Logging in without a prompt**: a key without a passphrase, or one in
+  your ssh agent. Lex runs ssh with `BatchMode=yes`, so ssh cannot ask for
+  a password, a passphrase or whether to trust a new host key. When it
+  would, the tab says so and offers **Log In…**, which opens a pane
+  running `ssh <host> true`: answer ssh there (accept the host key,
+  unlock the agent), and Lex connects as that pane ends. Hosts that only
+  take a password don't work yet.
+
+Lex runs ssh as you would, so `~/.ssh/config` applies: `User`, `Port`,
+`IdentityFile`, `ProxyJump` and the rest.
+
+## When the link drops
+
+Lex pings the other machine every 10 seconds, and takes the link for lost
+after 30 seconds without an answer: sooner than ssh, whose connection may
+hang for minutes after the laptop wakes. The panes of that host then wait
+under a notice that says why and when Lex tries again: at once, then
+after longer and longer waits, up to two minutes. **Reconnect** tries
+now. What you type while a pane waits is dropped.
+
+When the link is back, every pane of the host shows its screen as it is,
+full-screen programs included, and goes on.
+
+## Disconnect, end, quit
+
+- **Disconnect from host** (palette, or the host chip) closes the host's
+  tabs and the link. Its sessions keep running: the next tab you open on
+  it shows them again, each in a tab of its own.
+- **End All Sessions on host** ends them.
+- Closing a pane or a tab ends its sessions, as on this computer.
+- **Quit** leaves them running, and the next launch reopens the remote
+  tabs and reattaches. **Quit and End All Sessions** ends the sessions of
+  the hosts Lex is connected to as well.
+
+## On the other machine
+
+Lex keeps everything under your home directory:
+
+| | |
+|---|---|
+| `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; Lex deletes the others once nothing runs from them. |
+| `~/.local/state/lex/` | the server's socket, log and layout, and `bin/lex`, the `lex` command of its shells |
+
+The server starts with the first tab and ends on its own once it has had
+no session for 10 minutes. `lex list`, `send` and `capture` work in its
+panes, on its own sessions.
+
+To remove Lex from a machine, end its sessions, then delete both
+directories.
+
+### Sessions that end at logout
+
+Some distributions have systemd end your processes when your last login
+ends (`KillUserProcesses=yes` in `/etc/systemd/logind.conf`). Then the
+sessions end when the link drops, as with plain ssh. Allow your processes
+to outlive the login on that machine:
+
+```sh
+loginctl enable-linger
+```
+
+## Where the server comes from
+
+Every package of Lex carries the server for Linux x86-64, and Lex copies
+it to a machine over ssh the first time, compressed, about 2.5 MB. The one
+for arm64 is not in the packages: Lex downloads it from its release on
+GitHub as an arm64 machine first needs it, checks it against the SHA-256
+the build pinned, and keeps it in its cache. A build of Lex from source,
+or one whose release is not published, has no arm64 server to give, and
+says so.

@@ -20,6 +20,10 @@ Lex and `lex send` are real; the two sessions are staged.*
 - **Persistent sessions**: shells run in a session server, so quitting Lex
   ends nothing, and every tab and pane comes back as it was, full-screen
   programs included.
+- **Remote sessions**: a tab can run on another Linux machine over ssh.
+  Lex puts its session server there, so programs keep running when the
+  link drops, and the panes come back with their screens when it returns
+  ([more](docs/remote.md)).
 - **Program activity**: headers and tabs name what runs in each pane, dots
   mark output, finished commands and bells, and a long command finishing
   in the background posts a notification.
