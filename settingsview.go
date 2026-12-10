@@ -39,6 +39,7 @@ func (a *App) settingsButton() {
 	ui.Watch(a.settingsOpen.Get, func(open, was bool) {
 		if was && !open {
 			a.fontOpen = ""
+			a.machineDraft = nil
 			if t := a.tab(); t != nil {
 				a.focusReq = t.Focus
 			}
@@ -54,11 +55,13 @@ var lineSpacings = []struct {
 }{{"Compact", 1}, {"Normal", 1.1}, {"Relaxed", 1.2}}
 
 // settingsTabs are the panel's sections.
-var settingsTabs = []struct{ id, label string }{{"look", "Look"}, {"panes", "Panes"}, {"text", "Text"}, {"general", "General"}}
+var settingsTabs = []struct{ id, label string }{{"look", "Look"}, {"panes", "Panes"}, {"text", "Text"}, {"machines", "Machines"}, {"general", "General"}}
 
 func (a *App) settingsPanel() {
-	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		ui.Text("Settings").Style(s.FontSize(14), s.FontWeight(700), s.Grow(1), a.textColor())
+	// The sections take a row of their own, under the title: five do not
+	// fit beside it.
+	ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Text("Settings").Style(s.FontSize(14), s.FontWeight(700), a.textColor())
 		labels := make([]string, len(settingsTabs))
 		for i, t := range settingsTabs {
 			labels[i] = t.label
@@ -83,6 +86,8 @@ func (a *App) settingsPanel() {
 			a.paneSettings()
 		case "text":
 			a.textSettings()
+		case "machines":
+			a.machineSettings()
 		case "general":
 			a.toggleRow("Done notifications", "When a long command finishes in the background",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })

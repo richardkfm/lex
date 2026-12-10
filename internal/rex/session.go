@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,9 +85,13 @@ func newSession(id string, o CreateOptions) (*session, error) {
 	if cols <= 0 || rows <= 0 {
 		cols, rows = 80, 24
 	}
+	// "~" is the home directory, as in a saved machine's directory.
 	dir := o.Dir
-	if dir == "" {
+	if dir == "" || dir == "~" {
 		dir, _ = os.UserHomeDir()
+	} else if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, rest)
 	}
 	argv, promptEnv := withPrompt(o.Prompt, o.Command, name, argv)
 	env := sessionEnv(id, append(promptEnv, o.Env...))
