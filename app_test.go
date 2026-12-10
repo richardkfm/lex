@@ -74,7 +74,7 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	// No app runs to take the appearance.
 	setThemeSource = func(mygo.ThemeSource) {}
 	a := &App{client: client}
-	a.newTab(os.TempDir())
+	a.newTab("", os.TempDir())
 	tt := ui.NewTester(a.view, 1000, 620)
 	return a, tt
 }
@@ -87,7 +87,7 @@ func refresh(a *App) {
 	for _, in := range infos {
 		byID[in.ID] = in
 	}
-	a.apply(byID)
+	a.apply("", byID)
 }
 
 // waitFor runs frames until cond holds, or fails after a few seconds.
@@ -168,7 +168,7 @@ func TestPanesAndTabs(t *testing.T) {
 	})
 
 	// A second tab, renamed, then closed with its pane.
-	a.newTab(os.TempDir())
+	a.newTab("", os.TempDir())
 	if len(a.tabs) != 2 || a.active != 1 {
 		t.Fatalf("%d tabs, active %d", len(a.tabs), a.active)
 	}
@@ -215,7 +215,7 @@ func TestRestore(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.split(false)
 	a.tab().Root.Ratio = 0.3
-	a.newTab(testShell.dir)
+	a.newTab("", testShell.dir)
 	a.tabs[1].Name = "second"
 	tt.Frame()
 	a.saveNow()
@@ -283,7 +283,7 @@ func TestLabels(t *testing.T) {
 func TestCloseButtons(t *testing.T) {
 	a, tt := newTestApp(t)
 	first := a.tabs[0]
-	a.newTab(os.TempDir())
+	a.newTab("", os.TempDir())
 	tt.Frame()
 	track, ok := tt.Find("Tabs")
 	if !ok {

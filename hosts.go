@@ -1,0 +1,625 @@
+package main
+
+// Remote hosts. A tab runs on a machine: this one, whose session server
+// the app starts, or another reached over ssh (internal/remote), whose
+// server Lex puts there and which runs the tab's sessions. Every pane split
+// from a tab runs where the tab does. A link to a host is lost and made
+// again, as the network goes and comes back: its panes stay, dimmed, and
+// attach again, with what their programs printed meanwhile.
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"lex/internal/remote"
+	"lex/internal/rex"
+)
+
+// hostConn is the app's connection to the session server of another
+// machine.
+type hostConn struct {
+	name string
+	link *remote.Link
+	// client is the control connection, once the link was up a first
+	// time; it connects again by itself as the link does. online tells
+	// that it is connected.
+	client *rex.Client
+	hello  rex.Hello
+	online bool
+	// status is the link's, as it last said.
+	status remote.Status
+	// err is what keeps the app from using the host's server, as its
+	// being of another Lex.
+	err string
+	// live are the sessions the server had when the client connected, for
+	// the panes of a restored layout to attach to.
+	live map[string]rex.SessionInfo
+	// waiting runs once the host can be used: what panes wait for to make
+	// or attach their sessions.
+	waiting []func(*rex.Client)
+	// kills are sessions closed while the host was offline, to end once it
+	// is back; busy counts requests that keep the link open meanwhile.
+	kills []string
+	busy  int
+}
+
+// usable tells whether the host's server can take requests.
+func (hc *hostConn) usable() bool { return hc.client != nil && hc.online && hc.err == "" }
+
+// remoteServers is the directory of the servers Lex puts on other
+// machines: among the app's resources, or $LEX_REMOTE_SERVERS.
+func remoteServers() string {
+	if d := os.Getenv("LEX_REMOTE_SERVERS"); d != "" {
+		return d
+	}
+	dir, err := mygo.App.Path(mygo.PathResources)
+	if err != nil {
+		return "remote"
+	}
+	return filepath.Join(dir, "remote")
+}
+
+// host returns the connection to a host, made and started as first asked
+// for.
+func (a *App) host(name string) *hostConn {
+	if hc := a.hosts[name]; hc != nil {
+		return hc
+	}
+	if a.hosts == nil {
+		a.hosts = map[string]*hostConn{}
+	}
+	hc := &hostConn{name: name}
+	a.hosts[name] = hc
+	link, err := remote.New(name, remote.Options{
+		Servers: remoteServers(),
+		OnStatus: func(st remote.Status) {
+			a.update(func() {
+				if hc.link != nil && a.hosts[name] == hc {
+					hc.status = st
+					if st.State == remote.Waiting {
+						a.tickUntil(st.RetryAt)
+					}
+				}
+			})
+		},
+	})
+	if err != nil {
+		hc.status = remote.Status{State: remote.Stopped, Err: err}
+		return hc
+	}
+	hc.link = link
+	hc.status = link.Status()
+	go a.connectHost(hc, link)
+	a.rememberHost(name)
+	return hc
+}
+
+// connectHost makes the host's client, once its link is up, and tries
+// again after the link stopped and was told to try again.
+func (a *App) connectHost(hc *hostConn, link *remote.Link) {
+	for {
+		c, err := rex.ConnectWith(rex.Options{
+			Dial:      link.Dial,
+			Reconnect: true,
+			OnStatus: func(on bool) {
+				a.update(func() {
+					hc.online = on
+					if on {
+						a.hostBack(hc)
+					}
+				})
+			},
+		})
+		if err == nil {
+			hello, herr := c.Hello()
+			infos, _ := c.List()
+			a.update(func() { a.hostReady(hc, link, c, hello, herr, infos) })
+			return
+		}
+		if errors.Is(err, remote.ErrClosed) {
+			return
+		}
+		// The link stopped: wait for it to try again.
+		for link.Status().State == remote.Stopped {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if link.Status().State == remote.Closed {
+			return
+		}
+	}
+}
+
+// hostReady takes the host's client: the panes waiting for it make or
+// attach their sessions, and its sessions no tab shows get tabs of their
+// own, as the local server's do when Lex opens.
+func (a *App) hostReady(hc *hostConn, link *remote.Link, c *rex.Client, hello rex.Hello, herr error, infos []rex.SessionInfo) {
+	if a.hosts[hc.name] != hc || hc.link != link {
+		c.Close() // disconnected meanwhile
+		return
+	}
+	hc.client, hc.online = c, true
+	hc.live = map[string]rex.SessionInfo{}
+	for _, in := range infos {
+		if !in.Exited {
+			hc.live[in.ID] = in
+		}
+	}
+	a.takeHello(hc, hello, herr)
+	if !hc.usable() {
+		a.touch()
+		return
+	}
+	a.runWaiting(hc)
+	shown := map[string]bool{}
+	for _, t := range a.tabs {
+		for _, p := range t.panes() {
+			if p.host == hc.name && p.SID != "" {
+				shown[p.SID] = true
+			}
+		}
+	}
+	for _, in := range sortedInfos(hc.live) {
+		if shown[in.ID] {
+			continue
+		}
+		t := &Tab{ID: a.id(), Host: hc.name}
+		p := &Pane{ID: a.id(), host: hc.name, SID: in.ID, info: in, startDir: in.Dir, home: hc.hello.Host.Home}
+		a.attach(p, in.Cols, in.Rows)
+		t.Root = &Node{ID: a.id(), Pane: p}
+		p.Tab, p.Node = t, t.Root
+		t.setFocus(p)
+		a.tabs = append(a.tabs, t)
+	}
+	go a.pollHost(hc, c)
+	a.changed()
+}
+
+// takeHello takes what the host's server says of itself: a server of
+// another Lex keeps the host from being used until its sessions end.
+func (a *App) takeHello(hc *hostConn, hello rex.Hello, err error) {
+	hc.hello, hc.err = hello, ""
+	switch {
+	case err != nil:
+		hc.err = "Lex could not talk to the session server on " + hc.name + ": " + err.Error()
+	case hello.Version != rex.ProtocolVersion:
+		hc.err = "The session server on " + hc.name + " is of another version of Lex: end all sessions on " + hc.name + " to restart it."
+	}
+}
+
+// hostBack runs as the host's client connects again: what waited for it
+// runs, and the sessions closed meanwhile end. The server may be another
+// than before, as one of another Lex the user restarted.
+func (a *App) hostBack(hc *hostConn) {
+	c := hc.client
+	if c == nil {
+		return
+	}
+	go func() {
+		hello, err := c.Hello()
+		a.update(func() {
+			if a.hosts[hc.name] != hc || hc.client != c {
+				return
+			}
+			a.takeHello(hc, hello, err)
+			if hc.usable() {
+				a.runWaiting(hc)
+			}
+		})
+	}()
+}
+
+// runWaiting runs what waited for the host, and ends the sessions closed
+// while it was offline.
+func (a *App) runWaiting(hc *hostConn) {
+	fns := hc.waiting
+	hc.waiting = nil
+	for _, fn := range fns {
+		fn(hc.client)
+	}
+	if kills := hc.kills; len(kills) > 0 {
+		hc.kills = nil
+		c := hc.client
+		hc.busy++
+		go func() {
+			for _, sid := range kills {
+				c.Kill(sid)
+			}
+			a.update(func() {
+				hc.busy--
+				a.releaseHosts()
+			})
+		}()
+	}
+	a.releaseHosts()
+}
+
+// whenHost runs fn with the host's client, at once when it can be used,
+// or once it can.
+func (a *App) whenHost(name string, fn func(*rex.Client)) {
+	hc := a.host(name)
+	if hc.usable() {
+		fn(hc.client)
+		return
+	}
+	hc.waiting = append(hc.waiting, fn)
+}
+
+// pollHost asks the host's server what runs in its sessions, every
+// second, until its client is closed.
+func (a *App) pollHost(hc *hostConn, c *rex.Client) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-c.Closed():
+			return
+		case <-tick.C:
+		}
+		if !c.Online() {
+			continue
+		}
+		infos, err := c.List()
+		if err != nil {
+			continue
+		}
+		byID := make(map[string]rex.SessionInfo, len(infos))
+		for _, in := range infos {
+			byID[in.ID] = in
+		}
+		a.update(func() {
+			if a.hosts[hc.name] == hc {
+				a.apply(hc.name, byID)
+			}
+		})
+	}
+}
+
+// remotePane makes a pane on a host, whose session it makes, or attaches
+// to sid's when the host still has it, once the host can be used.
+func (a *App) remotePane(host, dir, sid string, cols, rows int) *Pane {
+	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, info: rex.SessionInfo{Dir: dir}}
+	a.whenHost(host, func(c *rex.Client) {
+		hc := a.hosts[host]
+		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
+			p.SID, p.info, p.pending, p.home = sid, in, false, hc.hello.Host.Home
+			a.attach(p, in.Cols, in.Rows)
+			a.changed()
+			return
+		}
+		p.restored = sid != ""
+		a.createRemote(p, c, dir, cols, rows)
+	})
+	return p
+}
+
+// shows tells whether a pane shows a session of a host.
+func (a *App) shows(host, sid string) bool {
+	for _, t := range a.tabs {
+		for _, p := range t.panes() {
+			if p.host == host && p.SID == sid {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// createRemote makes the session of a pane on a host, off the main
+// thread, and attaches the pane to it.
+func (a *App) createRemote(p *Pane, c *rex.Client, dir string, cols, rows int) {
+	if cols <= 0 {
+		cols, rows = 80, 24
+	}
+	go func() {
+		info, err := c.Create(rex.CreateOptions{Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt()})
+		a.update(func() {
+			hc := a.hosts[p.host]
+			if p.closed || hc == nil || hc.client != c {
+				if err == nil {
+					go c.Kill(info.ID)
+				}
+				return
+			}
+			if errors.Is(err, rex.ErrOffline) {
+				a.whenHost(p.host, func(c *rex.Client) { a.createRemote(p, c, dir, cols, rows) })
+				return
+			}
+			if err != nil {
+				p.failed = err.Error()
+				a.touch()
+				return
+			}
+			p.SID, p.info, p.pending, p.home = info.ID, info, false, hc.hello.Host.Home
+			if p.info.Dir == "" {
+				p.info.Dir = dir
+			}
+			a.attach(p, cols, rows)
+			a.changed()
+		})
+	}()
+}
+
+// clientOf returns the client of the server a pane's session runs in.
+func (a *App) clientOf(p *Pane) *rex.Client {
+	if p.host == "" {
+		return a.client
+	}
+	if hc := a.hosts[p.host]; hc != nil {
+		return hc.client
+	}
+	return nil
+}
+
+// killSession ends a pane's session: on a host that is offline, once it
+// is back.
+func (a *App) killSession(p *Pane) {
+	sid := p.SID
+	if sid == "" {
+		return
+	}
+	if p.host == "" {
+		c := a.client
+		go c.Kill(sid)
+		return
+	}
+	hc := a.hosts[p.host]
+	if hc == nil {
+		return
+	}
+	if !hc.usable() {
+		hc.kills = append(hc.kills, sid)
+		return
+	}
+	c := hc.client
+	hc.busy++ // the link stays until the session ended
+	go func() {
+		err := c.Kill(sid)
+		a.update(func() {
+			hc.busy--
+			if errors.Is(err, rex.ErrOffline) {
+				hc.kills = append(hc.kills, sid)
+			}
+			a.releaseHosts()
+		})
+	}()
+}
+
+// releaseHosts closes the links of the hosts no tab runs on, once their
+// closed sessions ended: their other sessions go on.
+func (a *App) releaseHosts() {
+	used := map[string]bool{}
+	for _, t := range a.tabs {
+		used[t.Host] = true
+	}
+	for name, hc := range a.hosts {
+		if !used[name] && len(hc.kills) == 0 && hc.busy == 0 {
+			a.dropHost(hc)
+		}
+	}
+}
+
+// dropHost closes a host's client and link; its sessions go on.
+func (a *App) dropHost(hc *hostConn) {
+	delete(a.hosts, hc.name)
+	c, link := hc.client, hc.link
+	hc.client, hc.link = nil, nil
+	go func() {
+		if c != nil {
+			c.Close()
+		}
+		if link != nil {
+			link.Close()
+		}
+	}()
+}
+
+// closeHosts closes every host's link, as the window closes.
+func (a *App) closeHosts() {
+	for _, hc := range a.hosts {
+		a.dropHost(hc)
+	}
+}
+
+// disconnectHost closes the tabs of a host and its link: its sessions go
+// on, and come back as tabs when a tab opens on it again.
+func (a *App) disconnectHost(name string) {
+	if hc := a.hosts[name]; hc != nil {
+		hc.kills = nil
+	}
+	for _, t := range slices.Clone(a.tabs) {
+		if t.Host != name {
+			continue
+		}
+		for _, p := range t.panes() {
+			p.closed = true
+			if p.term != nil {
+				p.term.Close() // detaches
+			}
+		}
+		a.removeTab(t)
+	}
+	if hc := a.hosts[name]; hc != nil {
+		a.dropHost(hc)
+	}
+	a.changed()
+}
+
+// endHost ends every session of a host, and its server, and closes its
+// tabs.
+func (a *App) endHost(name string) {
+	hc := a.hosts[name]
+	if hc == nil {
+		return
+	}
+	if hc.client == nil || !hc.online {
+		a.err = "Lex is not connected to " + name + ": it can end its sessions once it is."
+		return
+	}
+	c := hc.client
+	hc.kills = nil
+	hc.busy++
+	go func() {
+		c.Shutdown()
+		a.update(func() {
+			hc.busy--
+			a.releaseHosts()
+		})
+	}()
+	for _, t := range slices.Clone(a.tabs) {
+		if t.Host != name {
+			continue
+		}
+		for _, p := range t.panes() {
+			p.closed = true
+			if p.term != nil {
+				p.term.Close()
+			}
+		}
+		a.removeTab(t)
+	}
+	// A tab opened on the host meanwhile gets the next server, of this
+	// Lex, which the bridge starts as the client connects again.
+	a.changed()
+}
+
+// newHostTab opens a tab on a host, after the active tab: in the host's
+// home directory, as ssh does.
+func (a *App) newHostTab(name string) {
+	if name = strings.TrimSpace(name); name != "" {
+		a.newTab(name, "")
+	}
+}
+
+// hostState is how a host shows: a word for its chip, and a sentence for
+// its panes while they cannot be used.
+func (a *App) hostState(name string) (word, sentence string, ok bool) {
+	hc := a.hosts[name]
+	if hc == nil {
+		return "Disconnected", "Lex is not connected to " + name + ".", false
+	}
+	if hc.err != "" {
+		return "Error", hc.err, false
+	}
+	if hc.usable() {
+		return "Connected", "", true
+	}
+	st := hc.status
+	why := ""
+	if st.Err != nil {
+		why = st.Err.Error()
+	}
+	switch st.State {
+	case remote.Stopped:
+		if st.Auth {
+			return "Needs login", "ssh could not log in to " + name + " without asking: " + why +
+				"\n\nLex logs in as ssh -o BatchMode=yes does. Log In to " + name + "… runs ssh in a pane, to accept its host key; a key with a passphrase goes in the agent (ssh-add).", false
+		}
+		return "Stopped", why, false
+	case remote.Waiting:
+		in := max(time.Until(st.RetryAt).Round(time.Second), 0)
+		return "Offline", "Lex cannot reach " + name + ": " + why + "\n\nTrying again in " + in.String() + ".", false
+	}
+	if hc.client != nil {
+		return "Reconnecting", "Reconnecting to " + name + "…", false
+	}
+	return "Connecting", "Connecting to " + name + "…", false
+}
+
+// recentHosts is how many hosts the palette remembers.
+const recentHosts = 8
+
+// recentPath is the file of the hosts tabs were opened on last, the
+// latest first.
+func recentPath() string { return filepath.Join(rex.Dir(), "hosts.json") }
+
+type recentFile struct {
+	Recent []string `json:"recent"`
+}
+
+func loadRecentHosts() []string {
+	var f recentFile
+	if b, err := os.ReadFile(recentPath()); err == nil {
+		json.Unmarshal(b, &f)
+	}
+	return f.Recent
+}
+
+// rememberHost puts a host first among the recent ones.
+func (a *App) rememberHost(name string) {
+	old := loadRecentHosts()
+	hosts := append([]string{name}, slices.DeleteFunc(slices.Clone(old), func(h string) bool { return h == name })...)
+	if len(hosts) > recentHosts {
+		hosts = hosts[:recentHosts]
+	}
+	if slices.Equal(hosts, old) {
+		return
+	}
+	b, _ := json.MarshalIndent(recentFile{Recent: hosts}, "", "  ")
+	if err := os.WriteFile(recentPath(), append(b, '\n'), 0o600); err != nil {
+		log.Printf("recent hosts: %v", err)
+	}
+}
+
+// hostChoices are the hosts the palette offers to open a tab on: the
+// recent ones, then those of ~/.ssh/config.
+func hostChoices() []string {
+	hosts := loadRecentHosts()
+	for _, h := range remote.ConfigHosts() {
+		if !slices.Contains(hosts, h) {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts
+}
+
+// loginHost opens a tab on this machine running ssh to the host, which
+// can ask what Lex's ssh cannot, as whether to trust its host key; the
+// link tries again as it ends.
+func (a *App) loginHost(name string) {
+	ssh := "ssh"
+	if p := os.Getenv("LEX_SSH"); p != "" {
+		ssh = strings.Fields(p)[0]
+	}
+	info, err := a.client.Create(rex.CreateOptions{Command: []string{ssh, name, "true"}, Dir: a.localDir(), Cols: 80, Rows: 24})
+	if err != nil {
+		log.Printf("logging in to %s: %v", name, err)
+		a.err = err.Error()
+		return
+	}
+	p := &Pane{ID: a.id(), SID: info.ID, info: info, loginFor: name}
+	a.attach(p, 80, 24)
+	t := &Tab{ID: a.id(), Name: "Log in to " + name}
+	t.Root = &Node{ID: a.id(), Pane: p}
+	p.Tab, p.Node = t, t.Root
+	t.setFocus(p)
+	at := min(a.active+1, len(a.tabs))
+	a.tabs = slices.Insert(a.tabs, at, t)
+	a.active = at
+	a.focusReq = p
+	a.changed()
+}
+
+// loggedIn has a host's link try again, as its login pane ends.
+func (a *App) loggedIn(name string) {
+	if hc := a.hosts[name]; hc != nil && hc.link != nil {
+		hc.link.Retry()
+	}
+}
+
+// localDir is the directory a pane on this machine opens in: the focused
+// pane's, when it is on this machine, or the home directory.
+func (a *App) localDir() string {
+	if t := a.tab(); t != nil && t.Host == "" {
+		return a.currentDir()
+	}
+	home, _ := os.UserHomeDir()
+	return home
+}

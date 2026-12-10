@@ -11,12 +11,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// hostChip shows the machine the sessions run on; a click shows more of
-// it, and of the session server.
+// hostChip shows the machine the active tab's sessions run on; a click
+// shows more of it, and of its session server.
 func (a *App) hostChip() {
 	a.init()
 	host := func() (name, model, glyph string) {
 		a.watch()
+		if t := a.tab(); t != nil && t.Host != "" {
+			word, _, ok := a.hostState(t.Host)
+			model = word
+			if hc := a.hosts[t.Host]; ok && hc != nil {
+				model = hc.hello.Host.OS
+			}
+			return t.Host, model, "network-workgroup"
+		}
 		h := a.hello.Host
 		name, model = h.Name, h.Model
 		if name == "" {
@@ -63,8 +71,12 @@ func (a *App) hostChip() {
 }
 
 // hostPanel tells of the machine and of the session server, as they are
-// when it opens.
+// when it opens: of the active tab's host, when it runs on another.
 func (a *App) hostPanel(name, glyph string) {
+	if t := a.tab(); t != nil && t.Host != "" {
+		a.remotePanel(t.Host)
+		return
+	}
 	k := ui.Untrack(a.k)
 	h := a.hello.Host
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
@@ -101,6 +113,9 @@ func (a *App) hostPanel(name, glyph string) {
 	ui.Divider()
 	sessions, running := 0, 0
 	for _, t := range a.tabs {
+		if t.Host != "" {
+			continue
+		}
 		for _, p := range t.panes() {
 			sessions++
 			if !p.info.Idle && p.info.Program != "" {

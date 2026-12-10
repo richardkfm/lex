@@ -5,10 +5,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"lex/internal/rex"
 )
 
 // command is an action of the menus and the command palette.
@@ -27,7 +30,7 @@ type command struct {
 }
 
 var (
-	cmdNewTab      = command{Title: "New Tab", Accel: "CmdOrCtrl+T", Keys: "⌘T", Other: ctrlShift(ui.KeyT), Run: func(a *App) { a.newTab(a.currentDir()) }}
+	cmdNewTab      = command{Title: "New Tab", Accel: "CmdOrCtrl+T", Keys: "⌘T", Other: ctrlShift(ui.KeyT), Run: func(a *App) { a.newTabHere() }}
 	cmdSplitRight  = command{Title: "Split Right", Accel: "CmdOrCtrl+D", Keys: "⌘D", Other: ctrlShift(ui.KeyD), Run: func(a *App) { a.split(false) }}
 	cmdSplitDown   = command{Title: "Split Down", Accel: "CmdOrCtrl+Shift+D", Keys: "⇧⌘D", Other: ctrlShift(ui.KeyE), Run: func(a *App) { a.split(true) }}
 	cmdClosePane   = command{Title: "Close Pane", Accel: "CmdOrCtrl+W", Keys: "⌘W", Other: ctrlShift(ui.KeyW), Run: func(a *App) { a.closeFocused() }}
@@ -62,7 +65,7 @@ var (
 // paletteCommands are those the command palette lists, before the tabs:
 // the themes last.
 var paletteCommands = append([]*command{
-	&cmdNewTab, &cmdSplitRight, &cmdSplitDown, &cmdZoom, &cmdEqualize, &cmdClosePane, &cmdCloseTab,
+	&cmdNewTab, &cmdNewTabOnHost, &cmdSplitRight, &cmdSplitDown, &cmdZoom, &cmdEqualize, &cmdClosePane, &cmdCloseTab,
 	&cmdNextTab, &cmdPrevTab, &cmdRenameTab,
 	&cmdFocusLeft, &cmdFocusRight, &cmdFocusUp, &cmdFocusDown,
 	&cmdGrowLeft, &cmdGrowRight, &cmdGrowUp, &cmdGrowDown,
@@ -181,6 +184,7 @@ func (a *App) menu() *mygo.Menu {
 		{Role: mygo.RoleAppMenu},
 		{Label: "Shell", Submenu: []*mygo.MenuItem{
 			item(&cmdNewTab),
+			item(&cmdNewTabOnHost),
 			mygo.Separator(),
 			item(&cmdSplitRight),
 			item(&cmdSplitDown),
@@ -313,14 +317,14 @@ func (a *App) restartFocused() {
 	if old.term != nil {
 		cols, rows = old.term.Size()
 	}
-	p := a.newPane(a.currentDir(), cols, rows)
+	p := a.newPane(t.Host, a.currentDir(), cols, rows)
 	p.Tab, p.Node = t, old.Node
 	old.Node.Pane = p
 	old.closed = true
 	if old.term != nil {
 		old.term.Close()
 	}
-	go a.client.Kill(old.SID)
+	a.killSession(old)
 	if t.Zoom == old {
 		t.Zoom = p
 	}
@@ -337,8 +341,30 @@ func (a *App) quitAndEnd() {
 			p.closed = true
 		}
 	}
+	// The servers of the hosts end too, those that answer within a
+	// few seconds.
 	c := a.client
+	var hosts []*rex.Client
+	for _, hc := range a.hosts {
+		if hc.usable() {
+			hosts = append(hosts, hc.client)
+		}
+	}
 	go func() {
+		done := make(chan struct{}, len(hosts))
+		for _, hc := range hosts {
+			go func() {
+				hc.Shutdown()
+				done <- struct{}{}
+			}()
+		}
+		timeout := time.After(3 * time.Second)
+		for range hosts {
+			select {
+			case <-done:
+			case <-timeout:
+			}
+		}
 		c.Shutdown()
 		mygo.App.Quit()
 	}()
@@ -348,6 +374,7 @@ func (a *App) openPalette() {
 	a.init()
 	a.paletteQuery.Set("")
 	a.paletteSel.Set(0)
+	a.paletteHosts = false
 	a.paletteOpen.Set(true)
 	a.focusReq = nil // the palette takes the focus
 }
@@ -426,6 +453,9 @@ type paletteItem struct {
 }
 
 func (a *App) paletteItems() []paletteItem {
+	if a.paletteHosts {
+		return a.hostItems(a.paletteQuery.Get())
+	}
 	var items []paletteItem
 	q := strings.ToLower(strings.TrimSpace(a.paletteQuery.Get()))
 	match := func(s string) bool { return q == "" || fuzzy(strings.ToLower(s), q) }
@@ -454,7 +484,7 @@ func (a *App) paletteItems() []paletteItem {
 		cmd := cmd
 		items = append(items, paletteItem{title: cmd.Title, keys: cmd.Keys, glyph: "quickopen", run: func() { cmd.Run(a) }})
 	}
-	return items
+	return append(items, a.hostCommands(match)...)
 }
 
 // fuzzy reports whether the letters of q appear in s, in order.
@@ -482,13 +512,18 @@ func (a *App) palette() {
 			return
 		}
 		a.paletteOpen.Set(false)
+		a.paletteHosts = false // the watch below clears it only later
 		its[i].run()
+		if a.paletteHosts {
+			a.paletteOpen.Set(true) // New Tab on Host… turned it to the hosts
+		}
 		a.touch()
 	}
 	// The pane focused gets the keyboard back as the palette closes, but
 	// for one a command gave it.
 	ui.Watch(a.paletteOpen.Get, func(open, was bool) {
 		if was && !open {
+			a.paletteHosts = false
 			if t := a.tab(); t != nil && a.focusReq == nil {
 				a.focusReq = t.Focus
 				a.touch()
@@ -514,7 +549,12 @@ func (a *App) palette() {
 		ui.Row().Style(s.Padding(12, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(func() s.Color { return a.k().panelBorder })).Children(func() {
 			ui.Icon(icon("edit-find")).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return a.k().textFaint }))
-			in := ui.TextInputBase(a.paletteQuery).Placeholder("Type a command, or the name of a pane…").
+			in := ui.TextInputBase(a.paletteQuery).Placeholder(func() string {
+				if a.watch(); a.paletteHosts {
+					return "A host to open a tab on, as ssh takes it: name, user@host…"
+				}
+				return "Type a command, or the name of a pane…"
+			}).
 				OnChange(func() {
 					a.paletteSel.Set(0)
 					reveal()
