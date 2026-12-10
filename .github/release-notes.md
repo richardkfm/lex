@@ -1,3 +1,22 @@
+## What's new in 0.10.0
+
+**Remote sessions.** A tab can now run on another Linux machine over ssh. Lex puts its session
+server there, under your home directory, without root or an open port. The shells keep running
+when the link drops, as when the laptop sleeps or the Wi-Fi changes, and when it comes back the panes
+reattach with their screens as they are, full-screen programs included. Run **New Tab on Host…** from
+the command palette. [How it works](https://github.com/richardkfm/lex/blob/main/docs/remote.md).
+
+- **A steady link**: Lex pings the machine every 10 seconds, notices a dead link within 30, and
+  reconnects on its own, sooner than ssh would.
+- **Passwords and codes in the tab**: when ssh asks for a password, a code or whether to trust a
+  host key, the question shows in the tab. After a password login, Lex offers to use a key from then on.
+- **Saved machines** in Settings ▸ Machines, each with a label, a color for its panes, a start
+  directory, and an option to open it at launch.
+- The server for x86-64 machines is in every package. The one for arm64 machines is downloaded
+  from this release the first time it is needed, or taken from a file you choose.
+
+Also: Settings ▸ General shows Lex's version and a link to this repository.
+
 ## Install
 
 **Windows 10 1809 or later (x64):** run `Lex-Setup-<version>-windows-amd64.exe`. It installs Lex for
