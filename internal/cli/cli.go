@@ -1,4 +1,6 @@
-package main
+// Package cli is the command line that addresses panes, in Lex and in
+// lex-server, which runs it in the panes of a remote machine.
+package cli
 
 // The commands that address panes, after Rex's: from a shell in a pane, or
 // any other on the machine, list the panes, type into one, press keys in
@@ -20,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -58,9 +61,23 @@ capture prints the pane's last lines, as many as it is high, or N, or all
 of them with the scrollback; a full-screen program's screen has none.
 `
 
-// runCLI runs a command of the command line and returns the exit code.
-func runCLI(name string, args []string) int {
-	cliConsole()
+// tildePath writes a path in the home directory from "~".
+func tildePath(p string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	if rest, ok := strings.CutPrefix(p, home+string(filepath.Separator)); ok {
+		return "~" + string(filepath.Separator) + rest
+	}
+	return p
+}
+
+// Is tells whether name is a command of the command line.
+func Is(name string) bool { return cliCommands[name] != nil }
+
+// Run runs a command of the command line and returns the exit code.
+func Run(name string, args []string) int {
 	for _, a := range args {
 		if a == "-h" || a == "--help" || a == "-help" {
 			fmt.Fprint(os.Stdout, cliUsage)
@@ -146,7 +163,7 @@ func loadLayout(c *rex.Client) *paneLayout {
 // programLabel is how list names a pane's program: as its header does,
 // and by its process too when that differs.
 func programLabel(s rex.SessionInfo) string {
-	name := programOf(s.Program).Name
+	name := ProgramName(s.Program)
 	if name == "" {
 		return s.Program
 	}
@@ -180,7 +197,7 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 		}
 		panes := make([]pane, len(sessions))
 		for i, s := range sessions {
-			panes[i] = pane{SessionInfo: s, Name: programOf(s.Program).Name, Tab: pl.panes[s.ID].tab,
+			panes[i] = pane{SessionInfo: s, Name: ProgramName(s.Program), Tab: pl.panes[s.ID].tab,
 				Where: pl.where(self, s.ID), Self: s.ID == self}
 		}
 		e := json.NewEncoder(out)

@@ -1,0 +1,296 @@
+// Package remote reaches the session server of another machine over SSH:
+// Lex's sessions there run on through network drops, sleep and quitting
+// Lex, and its panes attach to them again.
+//
+// A Link is one machine. It runs the system's ssh, so that ~/.ssh/config,
+// the agent, keys, ProxyJump and known_hosts all hold, and on the other
+// side `lex-server bridge`, which carries every connection of the app,
+// its control connection and one for each pane, over ssh's standard
+// input and output (internal/mux). The first time, and after each Lex
+// update, it puts lex-server on the machine. When the link is lost it
+// connects again, at once and then less and less often.
+//
+//	app ──ssh host lex-server bridge── mux ── bridge ──unix──> lex-server -server
+package remote
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"lex/internal/mux"
+	"lex/internal/rex"
+)
+
+// State is where a link is.
+type State int
+
+const (
+	// Connecting: ssh runs, and the link is not up yet.
+	Connecting State = iota
+	// Online: the machine's server is reachable.
+	Online
+	// Waiting: the last try failed; the next is at Status.RetryAt.
+	Waiting
+	// Stopped: the link tries no more until Retry, as ssh cannot log in
+	// without asking (Status.Auth) or the machine cannot run Lex's server.
+	Stopped
+	// Closed: Close ended the link.
+	Closed
+)
+
+func (s State) String() string {
+	switch s {
+	case Connecting:
+		return "connecting"
+	case Online:
+		return "online"
+	case Waiting:
+		return "waiting"
+	case Stopped:
+		return "stopped"
+	}
+	return "closed"
+}
+
+// Status is what a link reports as it changes.
+type Status struct {
+	State State
+	// Err is why the last try failed, or why the link was lost.
+	Err error
+	// RetryAt is when a waiting link tries again.
+	RetryAt time.Time
+	// Auth tells that ssh could not log in without asking: a password, a
+	// passphrase, a host key to accept. ssh run in a terminal can ask.
+	Auth bool
+}
+
+// Options configure a link.
+type Options struct {
+	// Servers is the directory holding the server Lex puts on machines:
+	// linux-amd64/ and linux-arm64/, each with lex-server and
+	// libghostty-vt.so. A machine of an architecture it lacks is Stopped.
+	Servers string
+	// OnStatus, when set, is called as the link's status changes, from
+	// the link's goroutine.
+	OnStatus func(Status)
+}
+
+// The app pings the bridge every pingInterval, and takes the link for
+// lost after pingTimeout with nothing from it, as after the laptop slept
+// or the network changed: sooner than ssh, whose TCP connection may hang
+// for minutes.
+const (
+	pingInterval = 10 * time.Second
+	pingTimeout  = 30 * time.Second
+)
+
+// Backoff between tries: from minWait, doubling, up to maxWait; back to
+// minWait once a link stayed up for healthy.
+const (
+	minWait = time.Second
+	maxWait = 2 * time.Minute
+	healthy = time.Minute
+)
+
+// ErrClosed is the error of Dial on a closed link.
+var ErrClosed = errors.New("remote: the link is closed")
+
+// Link is the connection to one machine.
+type Link struct {
+	host string
+	o    Options
+
+	mu      sync.Mutex
+	bundles map[string]*bundle
+	status  Status
+	sess    *mux.Session
+	cmd     *process // the ssh running the bridge, while online
+	changed chan struct{}
+	retry   chan struct{}
+	done    chan struct{}
+	once    sync.Once
+	exited  chan struct{}
+}
+
+// New starts a link to host, an ssh destination: a name of ~/.ssh/config,
+// host, or user@host.
+func New(host string, o Options) (*Link, error) {
+	if err := checkHost(host); err != nil {
+		return nil, err
+	}
+	l := &Link{
+		host: host, o: o,
+		changed: make(chan struct{}), retry: make(chan struct{}, 1),
+		done: make(chan struct{}), exited: make(chan struct{}),
+	}
+	go l.run()
+	return l, nil
+}
+
+// checkHost refuses what ssh would take for something other than a
+// destination.
+func checkHost(host string) error {
+	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsFunc(host, func(r rune) bool {
+		return r <= ' ' || r == 0x7f || r == '\'' || r == '"'
+	}) {
+		return fmt.Errorf("remote: %q is no host", host)
+	}
+	return nil
+}
+
+// Host returns the destination the link connects to.
+func (l *Link) Host() string { return l.host }
+
+// Status returns where the link is.
+func (l *Link) Status() Status {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.status
+}
+
+// Dial opens a connection to the machine's session server: what
+// rex.Options.Dial takes. It waits while the link connects, and fails
+// once the link is stopped or closed.
+func (l *Link) Dial() (net.Conn, error) {
+	for {
+		l.mu.Lock()
+		s, st, changed := l.sess, l.status, l.changed
+		l.mu.Unlock()
+		switch {
+		case s != nil:
+			if c, err := s.Open(rex.BridgeTarget); err == nil {
+				return c, nil
+			}
+		case st.State == Stopped:
+			return nil, st.Err
+		case st.State == Closed:
+			return nil, ErrClosed
+		}
+		select {
+		case <-changed:
+		case <-l.done:
+			return nil, ErrClosed
+		}
+	}
+}
+
+// Retry has a waiting or stopped link try again at once, as when the
+// window has the focus again or the computer woke.
+func (l *Link) Retry() {
+	select {
+	case l.retry <- struct{}{}:
+	default:
+	}
+}
+
+// Close ends the link; the machine's sessions go on.
+func (l *Link) Close() error {
+	l.once.Do(func() { close(l.done) })
+	<-l.exited
+	return nil
+}
+
+// set changes the status and wakes who waits for it.
+func (l *Link) set(st Status, s *mux.Session, cmd *process) {
+	l.mu.Lock()
+	l.status, l.sess, l.cmd = st, s, cmd
+	close(l.changed)
+	l.changed = make(chan struct{})
+	l.mu.Unlock()
+	if l.o.OnStatus != nil {
+		l.o.OnStatus(st)
+	}
+}
+
+// run connects, and connects again, until the link is closed.
+func (l *Link) run() {
+	defer close(l.exited)
+	wait := minWait
+	for {
+		l.set(Status{State: Connecting, Err: l.Status().Err}, nil, nil)
+		s, cmd, err := l.connect()
+		if err != nil {
+			var stop *stopError
+			if errors.As(err, &stop) {
+				l.set(Status{State: Stopped, Err: err, Auth: stop.auth}, nil, nil)
+				if !l.pause(0) {
+					return
+				}
+				wait = minWait
+				continue
+			}
+			l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
+			if !l.pause(wait) {
+				return
+			}
+			wait = min(wait*2, maxWait)
+			continue
+		}
+		up := time.Now()
+		l.set(Status{State: Online}, s, cmd)
+		go s.KeepAlive(pingInterval, pingTimeout)
+		select {
+		case <-s.Done():
+		case <-l.done:
+			s.Close()
+		}
+		cmd.stop()
+		if l.closed() {
+			l.set(Status{State: Closed}, nil, nil)
+			return
+		}
+		err = s.Err()
+		if tail := cmd.stderr.String(); tail != "" {
+			err = fmt.Errorf("%w (%s)", err, tail)
+		}
+		log.Printf("remote: %s: the link was lost: %v", l.host, err)
+		l.mu.Lock()
+		l.status.Err = err
+		l.mu.Unlock()
+		if time.Since(up) > healthy {
+			wait = minWait
+		}
+	}
+}
+
+// pause waits d, or for Retry when d is 0, and tells whether the link is
+// still open.
+func (l *Link) pause(d time.Duration) bool {
+	var after <-chan time.Time
+	if d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		after = t.C
+	}
+	select {
+	case <-after:
+	case <-l.retry:
+	case <-l.done:
+		l.set(Status{State: Closed}, nil, nil)
+		return false
+	}
+	return true
+}
+
+func (l *Link) closed() bool {
+	select {
+	case <-l.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// stopError is a failure that trying again does not mend.
+type stopError struct {
+	err  error
+	auth bool
+}
+
+func (e *stopError) Error() string { return e.err.Error() }
+func (e *stopError) Unwrap() error { return e.err }

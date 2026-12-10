@@ -1,4 +1,4 @@
-package main
+package cli
 
 // How the command line finds the pane a command names (cli.go): by its
 // ID, by where it is from the pane the command runs in, or by the program
@@ -35,10 +35,28 @@ type paneLayout struct {
 	active int            // the tab that shows, from 1
 }
 
+// layoutJSON is what the command line reads of the layout the app keeps
+// in the server: the app's savedLayout (state.go), whose JSON it shares.
+type layoutJSON struct {
+	Active int `json:"active"`
+	Tabs   []struct {
+		Name string    `json:"name"`
+		Root *nodeJSON `json:"root"`
+	} `json:"tabs"`
+}
+
+type nodeJSON struct {
+	SID      string    `json:"sid"`
+	Vertical bool      `json:"vertical"`
+	Ratio    float32   `json:"ratio"`
+	A        *nodeJSON `json:"a"`
+	B        *nodeJSON `json:"b"`
+}
+
 // parseLayout reads the layout the app keeps in the server.
 func parseLayout(b []byte) *paneLayout {
 	pl := &paneLayout{panes: map[string]placedPane{}, names: map[int]string{}}
-	var l savedLayout
+	var l layoutJSON
 	if len(b) == 0 || json.Unmarshal(b, &l) != nil {
 		return pl
 	}
@@ -46,8 +64,8 @@ func parseLayout(b []byte) *paneLayout {
 	for i, t := range l.Tabs {
 		tab, order := i+1, 0
 		pl.names[tab] = t.Name
-		var walk func(n *savedNode, r paneRect)
-		walk = func(n *savedNode, r paneRect) {
+		var walk func(n *nodeJSON, r paneRect)
+		walk = func(n *nodeJSON, r paneRect) {
 			if n == nil {
 				return
 			}
@@ -142,7 +160,7 @@ func (pl *paneLayout) where(self, sid string) string {
 // "claude-code"; "lazygit", "git-changes").
 func programMatches(s rex.SessionInfo, ref string) bool {
 	want := normalName(ref)
-	return want != "" && (normalName(s.Program) == want || normalName(programOf(s.Program).Name) == want)
+	return want != "" && (normalName(s.Program) == want || normalName(ProgramName(s.Program)) == want)
 }
 
 func normalName(s string) string {

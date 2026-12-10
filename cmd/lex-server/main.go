@@ -8,6 +8,10 @@
 //	lex-server bridge     the app's streams on standard input and output,
 //	                      as ssh runs it: each a connection to the server,
 //	                      which it starts when none runs
+//	lex-server check      loads the library and makes a terminal: what Lex
+//	                      runs once it put the server on a machine
+//	lex-server list …     the command line of the panes (internal/cli), as
+//	                      "lex" in the panes it runs
 package main
 
 import (
@@ -15,7 +19,9 @@ import (
 	"log"
 	"os"
 
+	"lex/internal/cli"
 	"lex/internal/rex"
+	"lex/internal/vt"
 )
 
 func main() {
@@ -27,6 +33,13 @@ func main() {
 				log.Fatal(err)
 			}
 			return
+		case "check":
+			if err := check(); err != nil {
+				fmt.Fprintln(os.Stderr, "lex-server:", err)
+				os.Exit(1)
+			}
+			fmt.Println("ok")
+			return
 		case "bridge":
 			// Standard output carries the streams: what the bridge logs
 			// goes to standard error, which ssh hands the app.
@@ -36,8 +49,11 @@ func main() {
 			}
 			return
 		}
+		if cli.Is(os.Args[1]) {
+			os.Exit(cli.Run(os.Args[1], os.Args[2:]))
+		}
 	}
-	fmt.Fprintln(os.Stderr, "usage: lex-server -server | bridge")
+	fmt.Fprintln(os.Stderr, "usage: lex-server -server | bridge | check | list | send | send-key | capture")
 	os.Exit(2)
 }
 
@@ -49,4 +65,24 @@ func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (stdio) Close() error {
 	os.Stdin.Close()
 	return os.Stdout.Close()
+}
+
+// check loads the terminal library next to lex-server and makes a
+// terminal of it: it fails as the server would, on a machine whose C
+// library is too old for it.
+func check() error {
+	path, err := vt.Find()
+	if err != nil {
+		return err
+	}
+	if err := vt.Load(path); err != nil {
+		return err
+	}
+	t, err := vt.New(80, 24, 0, nil)
+	if err != nil {
+		return err
+	}
+	t.Feed([]byte("ok"))
+	t.Close()
+	return nil
 }
