@@ -106,9 +106,22 @@ loginctl enable-linger
 ## Where the server comes from
 
 Every package of Lex carries the server for Linux x86-64, and Lex copies
-it to a machine over ssh the first time, compressed, about 2.5 MB. The one
-for arm64 is not in the packages: Lex downloads it from its release on
-GitHub as an arm64 machine first needs it, checks it against the SHA-256
-the build pinned, and keeps it in its cache. A build of Lex from source,
-or one whose release is not published, has no arm64 server to give, and
-says so.
+it to a machine over ssh the first time, compressed, about 2.5 MB.
+
+The server for **arm64** is not in the packages, to keep them small. The
+first time a tab opens on an arm64 machine, its panes say so and ask:
+
+- **Download** gets it from Lex's release on GitHub (about 2.5 MB),
+  checks it against the SHA-256 the build pinned, and keeps it in Lex's
+  cache: the next arm64 machines take it from there, without asking.
+- **Choose File…** takes the archive yourself:
+  `lex-server-<version>-linux-arm64.tar.gz`, from the assets of a
+  release of Lex. Lex checks that it holds `lex-server` and
+  `libghostty-vt.so`, and that `lex-server` is a Linux program for that
+  machine, then keeps it for this build of Lex.
+
+When the download fails, as while the build's release is not published,
+the panes say why and offer **Choose File…** and **Reconnect**. A build
+of Lex from source has nothing to download, and offers **Choose File…**;
+`go run ./tools/remoteserver -bundle amd64,arm64` before building puts
+both servers in it instead.

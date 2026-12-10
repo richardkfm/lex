@@ -529,6 +529,9 @@ func (a *App) hostState(name string) (word, sentence string, ok bool) {
 	}
 	switch st.State {
 	case remote.Stopped:
+		if n := st.Need; n != nil {
+			return "Needs server", needSentence(name, n, why), false
+		}
 		if st.Auth {
 			return "Needs login", "ssh could not log in to " + name + " without asking: " + why +
 				"\n\nLex logs in as ssh -o BatchMode=yes does. Log In to " + name + "… runs ssh in a pane, to accept its host key; a key with a passphrase goes in the agent (ssh-add).", false

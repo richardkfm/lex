@@ -74,7 +74,7 @@ func main() {
 		if err := os.WriteFile(filepath.Join(*dist, name), tgz, 0o644); err != nil {
 			log.Fatal(err)
 		}
-		m := remote.Manifest{ID: id, URL: strings.TrimSuffix(*url, "/") + "/" + name, SHA256: sha256Hex(tgz)}
+		m := remote.Manifest{ID: id, URL: strings.TrimSuffix(*url, "/") + "/" + name, SHA256: sha256Hex(tgz), Size: int64(len(tgz))}
 		b, _ := json.MarshalIndent(m, "", "  ")
 		manifest := filepath.Join(out, "linux-"+arch+".json")
 		if err := os.WriteFile(manifest, append(b, '\n'), 0o644); err != nil {

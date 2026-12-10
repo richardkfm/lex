@@ -5,15 +5,18 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,6 +32,10 @@ type bundle struct {
 	dir string
 	// fetch names the archive of the server, for one Lex downloads.
 	fetch *Manifest
+	// file is an archive of the server given with UseArchive, kept in
+	// Options.Cache; data is one given without a cache.
+	file string
+	data []byte
 	// id names the server on the machine: a hash of its files, so that
 	// each build of Lex has its own, and a build put there once is not
 	// put there again.
@@ -41,9 +48,27 @@ type bundle struct {
 type Manifest struct {
 	// ID is the server's id, as Pack gives it.
 	ID string `json:"id"`
-	// URL is where the archive is, and SHA256 its hash, hex.
+	// URL is where the archive is, SHA256 its hash, hex, and Size its
+	// length.
 	URL    string `json:"url"`
 	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size,omitempty"`
+}
+
+// Need tells that a machine needs a server this Lex does not have at
+// hand: the link stops with it, and goes on once Download allows the
+// download, or UseArchive gives the server.
+type Need struct {
+	// Arch is the machine's architecture, as Go names it: arm64.
+	Arch string
+	// URL is where the server would be downloaded from, and Size its
+	// length (0 when unknown); "" when this Lex has none to download, as
+	// a build from source.
+	URL  string
+	Size int64
+	// Failed tells that the download was allowed, and failed: Err says
+	// why.
+	Failed bool
 }
 
 // maxArchive bounds a download: the server's archive is a few MB.
@@ -53,7 +78,8 @@ const maxArchive = 64 << 20
 var fetchClient = &http.Client{Timeout: 5 * time.Minute}
 
 // servers finds the server for each architecture in Options.Servers, and
-// hashes it. An architecture without one is missing from the map.
+// hashes it, and the archives given with UseArchive for this build of
+// Lex. An architecture without one is missing from the map.
 func (l *Link) servers() (map[string]*bundle, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -87,24 +113,171 @@ func (l *Link) servers() (map[string]*bundle, error) {
 		}
 		m[arch] = &bundle{arch: arch, fetch: &f, id: f.ID}
 	}
-	if len(m) == 0 {
-		return nil, fmt.Errorf("this Lex has no server to put on other machines (in %s)", l.o.Servers)
+	l.build = buildKey(m)
+	for _, arch := range []string{"amd64", "arm64"} {
+		if b := m[arch]; b == nil || b.fetch != nil {
+			if own := l.ownArchive(arch); own != nil {
+				m[arch] = own
+			}
+		}
 	}
 	l.bundles = m
 	return m, nil
 }
 
-func hashFiles(dir string) (string, error) {
+// buildKey names this build of Lex by the servers it has: an archive
+// given with UseArchive serves the build it was given to.
+func buildKey(m map[string]*bundle) string {
 	h := sha256.New()
+	for _, arch := range []string{"amd64", "arm64"} {
+		if b := m[arch]; b != nil {
+			fmt.Fprintf(h, "%s %s\n", arch, b.id)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// ownRecord is own-linux-<arch>.json in Options.Cache: the archive given
+// for an architecture, own-<id>.tar.gz there, and the build it serves.
+type ownRecord struct {
+	Build string `json:"build"`
+	ID    string `json:"id"`
+}
+
+// ownArchive returns the server given with UseArchive for arch, for this
+// build, or nil.
+func (l *Link) ownArchive(arch string) *bundle {
+	if l.o.Cache == "" {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(l.o.Cache, "own-linux-"+arch+".json"))
+	if err != nil {
+		return nil
+	}
+	var r ownRecord
+	if json.Unmarshal(b, &r) != nil || r.Build != l.build || r.ID == "" {
+		return nil
+	}
+	file := filepath.Join(l.o.Cache, "own-"+r.ID+".tar.gz")
+	if _, err := os.Stat(file); err != nil {
+		return nil
+	}
+	return &bundle{arch: arch, file: file, id: r.ID}
+}
+
+// UseArchive gives the link the server for the machine it needs one for
+// (Status.Need), as an archive of lex-server and libghostty-vt.so, as
+// Pack makes and a release of Lex has, and has it try again. The archive
+// is kept in Options.Cache, for the next links of this build of Lex.
+func (l *Link) UseArchive(tgz []byte) error {
+	l.mu.Lock()
+	need := l.status.Need
+	l.mu.Unlock()
+	if need == nil {
+		return errors.New("the machine needs no server")
+	}
+	files, err := unpack(tgz)
+	if err != nil {
+		return fmt.Errorf("not an archive of Lex's server: %w", err)
+	}
+	if err := checkArch(files["lex-server"], need.Arch); err != nil {
+		return err
+	}
+	id := hashData(files)
+	b := &bundle{arch: need.Arch, id: id}
+	if l.o.Cache == "" {
+		b.data = tgz
+	} else {
+		b.file = filepath.Join(l.o.Cache, "own-"+id+".tar.gz")
+		if err := keepOwn(l.o.Cache, need.Arch, b.file, tgz, ownRecord{Build: l.build, ID: id}); err != nil {
+			return err
+		}
+	}
+	l.mu.Lock()
+	m := maps.Clone(l.bundles) // the link's connect reads the old one
+	m[need.Arch] = b
+	l.bundles = m
+	l.mu.Unlock()
+	l.Retry()
+	return nil
+}
+
+// Download allows the link to download the server the machine needs
+// (Status.Need), and has it try again.
+func (l *Link) Download() {
+	l.mu.Lock()
+	l.download = true
+	l.mu.Unlock()
+	l.Retry()
+}
+
+// unpack returns the server's files in the archive tgz.
+func unpack(tgz []byte) (map[string][]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(tgz))
+	if err != nil {
+		return nil, err
+	}
+	tr := tar.NewReader(zr)
+	files := map[string][]byte{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		if h.Typeflag != tar.TypeReg || !slices.Contains(bundleFiles, name) {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, maxArchive))
+		if err != nil {
+			return nil, err
+		}
+		files[name] = data
+	}
+	for _, name := range bundleFiles {
+		if files[name] == nil {
+			return nil, fmt.Errorf("it has no %s", name)
+		}
+	}
+	return files, nil
+}
+
+// checkArch tells whether exe is a Linux program for arch.
+func checkArch(exe []byte, arch string) error {
+	f, err := elf.NewFile(bytes.NewReader(exe))
+	if err != nil {
+		return errors.New("its lex-server is not a Linux program")
+	}
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if f.Machine != want {
+		return fmt.Errorf("its lex-server is for %s, not for %s", strings.TrimPrefix(f.Machine.String(), "EM_"), arch)
+	}
+	return nil
+}
+
+func hashFiles(dir string) (string, error) {
+	files := map[string][]byte{}
 	for _, name := range bundleFiles {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return "", err
 		}
+		files[name] = b
+	}
+	return hashData(files), nil
+}
+
+func hashData(files map[string][]byte) string {
+	h := sha256.New()
+	for _, name := range bundleFiles {
+		b := files[name]
 		fmt.Fprintf(h, "%s %d\n", name, len(b))
 		h.Write(b)
 	}
-	return hex.EncodeToString(h.Sum(nil))[:16], nil
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // Pack returns the server in dir, its lex-server and libghostty-vt.so,
@@ -119,22 +292,42 @@ func Pack(dir string) (tgz []byte, id string, err error) {
 	return tgz, id, err
 }
 
+// cached tells whether the archive the bundle names to download is in
+// cache already.
+func (b *bundle) cached(cache string) bool {
+	if b.fetch == nil || cache == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(cache, b.fetch.ID+".tar.gz"))
+	return err == nil && sum(data) == b.fetch.SHA256
+}
+
 // archive returns the bundle's files as a gzipped tar, executable: from
-// its directory, or downloaded, then kept in Options.Cache.
+// its directory, the archive given, or downloaded, then kept in
+// Options.Cache.
 func (l *Link) archive(b *bundle) ([]byte, error) {
-	if b.fetch == nil {
-		tgz, err := b.pack()
+	switch {
+	case b.data != nil:
+		return b.data, nil
+	case b.file != "":
+		tgz, err := os.ReadFile(b.file)
 		if err != nil {
 			return nil, &stopError{err: err}
 		}
 		return tgz, nil
+	case b.fetch != nil:
+		return b.download(l.o.Cache)
 	}
-	return b.download(l.o.Cache)
+	tgz, err := b.pack()
+	if err != nil {
+		return nil, &stopError{err: err}
+	}
+	return tgz, nil
 }
 
 func (b *bundle) pack() ([]byte, error) {
 	var buf bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
 	tw := tar.NewWriter(zw)
 	for _, name := range bundleFiles {
 		data, err := os.ReadFile(filepath.Join(b.dir, name))
@@ -160,7 +353,7 @@ func (b *bundle) pack() ([]byte, error) {
 // download returns the archive the bundle names: the one in cache, or
 // downloaded and put there, in place of those of other builds. A failure
 // to reach the server tries again; one the server answers, or an archive
-// not the one named, stops.
+// not the one named, stops, as a Need that failed.
 func (b *bundle) download(cache string) ([]byte, error) {
 	f := b.fetch
 	path := ""
@@ -170,6 +363,9 @@ func (b *bundle) download(cache string) ([]byte, error) {
 			return data, nil
 		}
 	}
+	failed := func(err error) error {
+		return &stopError{err: err, need: &Need{Arch: b.arch, URL: f.URL, Size: f.Size, Failed: true}}
+	}
 	resp, err := fetchClient.Get(f.URL)
 	if err != nil {
 		return nil, fmt.Errorf("downloading Lex's server for Linux %s: %w", b.arch, err)
@@ -177,18 +373,18 @@ func (b *bundle) download(cache string) ([]byte, error) {
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, &stopError{err: fmt.Errorf("Lex's server for Linux %s is not available from %s: this build's release is not published", b.arch, f.URL)}
+		return nil, failed(fmt.Errorf("Lex's server for Linux %s is not available from %s: this build's release is not published", b.arch, f.URL))
 	case resp.StatusCode >= 500:
 		return nil, fmt.Errorf("downloading Lex's server for Linux %s: %s", b.arch, resp.Status)
 	case resp.StatusCode != http.StatusOK:
-		return nil, &stopError{err: fmt.Errorf("downloading Lex's server for Linux %s from %s: %s", b.arch, f.URL, resp.Status)}
+		return nil, failed(fmt.Errorf("downloading Lex's server for Linux %s from %s: %s", b.arch, f.URL, resp.Status))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArchive+1))
 	if err != nil {
 		return nil, fmt.Errorf("downloading Lex's server for Linux %s: %w", b.arch, err)
 	}
 	if len(data) > maxArchive || sum(data) != f.SHA256 {
-		return nil, &stopError{err: fmt.Errorf("the server downloaded from %s is not the one this Lex expects", f.URL)}
+		return nil, failed(fmt.Errorf("the server downloaded from %s is not the one this Lex expects", f.URL))
 	}
 	if path != "" {
 		keep(cache, path, data)
@@ -196,23 +392,52 @@ func (b *bundle) download(cache string) ([]byte, error) {
 	return data, nil
 }
 
-// keep writes the archive to path in cache, and deletes the other
-// archives there, as best it can.
+// keep writes the archive downloaded to path in cache, and deletes the
+// other archives downloaded there, as best it can.
 func keep(cache, path string, data []byte) {
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return
 	}
 	old, _ := filepath.Glob(filepath.Join(cache, "*.tar.gz"))
-	tmp := path + ".part"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil || os.Rename(tmp, path) != nil {
-		os.Remove(tmp)
+	if err := writeFile(path, data); err != nil {
 		return
 	}
 	for _, o := range old {
-		if o != path {
+		if o != path && !strings.HasPrefix(filepath.Base(o), "own-") {
 			os.Remove(o)
 		}
 	}
+}
+
+// keepOwn writes an archive given for arch to path in cache, with its
+// record, in place of the one given before.
+func keepOwn(cache, arch, path string, data []byte, r ownRecord) error {
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		return err
+	}
+	rec := filepath.Join(cache, "own-linux-"+arch+".json")
+	var before ownRecord
+	if b, err := os.ReadFile(rec); err == nil && json.Unmarshal(b, &before) == nil && before.ID != "" && before.ID != r.ID {
+		defer os.Remove(filepath.Join(cache, "own-"+before.ID+".tar.gz"))
+	}
+	if err := writeFile(path, data); err != nil {
+		return err
+	}
+	b, _ := json.Marshal(r)
+	return writeFile(rec, b)
+}
+
+func writeFile(path string, data []byte) error {
+	tmp := path + ".part"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func sum(data []byte) string {

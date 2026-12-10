@@ -3,6 +3,9 @@
 package remote
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +24,7 @@ import (
 func fetchedServers(t *testing.T, url string, tgz []byte, id string) string {
 	t.Helper()
 	dir := t.TempDir()
-	b, _ := json.Marshal(Manifest{ID: id, URL: url, SHA256: sum(tgz)})
+	b, _ := json.Marshal(Manifest{ID: id, URL: url, SHA256: sum(tgz), Size: int64(len(tgz))})
 	if err := os.WriteFile(filepath.Join(dir, "linux-"+runtime.GOARCH+".json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +32,8 @@ func fetchedServers(t *testing.T, url string, tgz []byte, id string) string {
 }
 
 // A server Lex does not ship is downloaded as a machine first needs it,
-// and kept: the next link to a machine without it takes it from the
-// cache.
+// once allowed, and kept: the next link to a machine without it takes it
+// from the cache, without asking.
 func TestLinkFetches(t *testing.T) {
 	tgz, id, err := Pack(filepath.Join(servers, "linux-"+runtime.GOARCH))
 	if err != nil {
@@ -56,6 +59,16 @@ func TestLinkFetches(t *testing.T) {
 		l, err := New("test-host", Options{Servers: dir, Cache: cache, OnStatus: sts.add})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			st := sts.waitFor(t, Stopped)
+			if n := st.Need; n == nil || n.Arch != runtime.GOARCH || n.URL != hs.URL+"/lex-server.tar.gz" || n.Size != int64(len(tgz)) || n.Failed {
+				t.Fatalf("stopped with %v, need %+v: want a need to download", st.Err, st.Need)
+			}
+			if n := gets.Load(); n != 0 {
+				t.Fatalf("%d downloads before asked", n)
+			}
+			l.Download()
 		}
 		sts.waitFor(t, Online)
 		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
@@ -107,13 +120,97 @@ func TestLinkFetchFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		sts.waitFor(t, Stopped)
+		l.Download()
 		st := sts.waitFor(t, Stopped)
-		if st.Auth || !strings.Contains(st.Err.Error(), tc.want) {
-			t.Errorf("%s: stopped with %v", tc.path, st.Err)
+		if st.Auth || st.Need == nil || !st.Need.Failed || !strings.Contains(st.Err.Error(), tc.want) {
+			t.Errorf("%s: stopped with %v, need %+v", tc.path, st.Err, st.Need)
 		}
 		l.Close()
 		if _, installs := m.runs(); installs != 0 {
 			t.Errorf("%s: %d installs", tc.path, installs)
 		}
 	}
+}
+
+// A server can be given as an archive, where Lex has none to download:
+// it is checked, put on the machine, and kept for the next links of the
+// same build.
+func TestLinkOwnArchive(t *testing.T) {
+	tgz, id, err := Pack(filepath.Join(servers, "linux-"+runtime.GOARCH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := t.TempDir() // a build from source, without servers
+	cache := filepath.Join(t.TempDir(), "cache")
+	for i := range 2 {
+		m := newMachine(t)
+		sts := newStatuses()
+		l, err := New("test-host", Options{Servers: none, Cache: cache, OnStatus: sts.add})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			st := sts.waitFor(t, Stopped)
+			if n := st.Need; n == nil || n.Arch != runtime.GOARCH || n.URL != "" {
+				t.Fatalf("stopped with %v, need %+v: want a need with nothing to download", st.Err, st.Need)
+			}
+			for _, bad := range []struct {
+				tgz  []byte
+				want string
+			}{
+				{[]byte("not gzip"), "not an archive of Lex's server"},
+				{gzipTar(t, map[string][]byte{"lex-server": []byte("x")}), "it has no libghostty-vt.so"},
+				{gzipTar(t, map[string][]byte{"lex-server": []byte("#!/bin/sh"), "libghostty-vt.so": nil}), "not a Linux program"},
+			} {
+				if err := l.UseArchive(bad.tgz); err == nil || !strings.Contains(err.Error(), bad.want) {
+					t.Errorf("a bad archive: %v, want %q", err, bad.want)
+				}
+			}
+			if err := l.UseArchive(tgz); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sts.waitFor(t, Online)
+		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Shutdown()
+		c.Close()
+		l.Close()
+		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id, "lex-server")); err != nil {
+			t.Errorf("link %d: not on the machine: %v", i, err)
+		}
+	}
+	// Another build asks again.
+	other := t.TempDir()
+	b, _ := json.Marshal(Manifest{ID: "0123456789abcdef", URL: "http://127.0.0.1:1/x", SHA256: strings.Repeat("0", 64)})
+	os.WriteFile(filepath.Join(other, "linux-"+runtime.GOARCH+".json"), b, 0o644)
+	newMachine(t)
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: other, Cache: cache, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if st := sts.waitFor(t, Stopped); st.Need == nil || st.Need.URL == "" {
+		t.Errorf("another build: stopped with %v, need %+v", st.Err, st.Need)
+	}
+}
+
+// gzipTar packs files, in no order, as a gzipped tar.
+func gzipTar(t *testing.T, files map[string][]byte) []byte {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	for name, data := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		tw.Write(data)
+	}
+	tw.Close()
+	zw.Close()
+	return buf.Bytes()
 }

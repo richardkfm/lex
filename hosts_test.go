@@ -3,13 +3,19 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -244,4 +250,47 @@ func TestHostOfAnotherLex(t *testing.T) {
 	if hc.err == "" || !strings.Contains(hc.err, "another version of Lex") {
 		t.Errorf("err %q", hc.err)
 	}
+}
+
+// A host whose server Lex does not ship (arm64, for a package) asks
+// before Lex downloads it, then runs as any.
+func TestRemoteTabDownloads(t *testing.T) {
+	servers, _ := remoteSetup(t)
+	tgz, id, err := remote.Pack(filepath.Join(servers, "linux-"+runtime.GOARCH))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gets atomic.Int32
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		w.Write(tgz)
+	}))
+	defer hs.Close()
+	fetched := t.TempDir()
+	h := sha256.Sum256(tgz)
+	b, _ := json.Marshal(remote.Manifest{ID: id, URL: hs.URL + "/lex-server.tar.gz", SHA256: hex.EncodeToString(h[:]), Size: int64(len(tgz))})
+	if err := os.WriteFile(filepath.Join(fetched, "linux-"+runtime.GOARCH+".json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a, tt := newRemoteTestApp(t)
+	t.Setenv("LEX_REMOTE_SERVERS", fetched)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	tab := a.newTab("test-host", "")
+	p := tab.Focus
+	waitFor(t, tt, "the pane to ask", func() bool { return containsText(tt.Texts(), "Lex can download the one for") })
+	if word, _, _ := a.hostState("test-host"); word != "Needs server" {
+		t.Errorf("host state %q", word)
+	}
+	if n := gets.Load(); n != 0 {
+		t.Fatalf("%d downloads before asked", n)
+	}
+	if err := tt.Click("Download"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "the remote shell", func() bool { return paneShows(p, testShell.prompt) })
+	if n := gets.Load(); n != 1 {
+		t.Errorf("%d downloads", n)
+	}
+	waitFor(t, tt, "the notice to go", func() bool { return !containsText(tt.Texts(), "Lex can download") })
 }
