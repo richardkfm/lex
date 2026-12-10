@@ -9,6 +9,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"lex/internal/rex"
 )
 
 // settingsButton draws the gear of the title bar, and below it, while it
@@ -86,6 +88,8 @@ func (a *App) settingsPanel() {
 		case "general":
 			a.toggleRow("Done notifications", "When a long command finishes in the background",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
+			a.separator()
+			a.about()
 		default:
 			a.themeSettings()
 			a.separator()
@@ -96,6 +100,28 @@ func (a *App) settingsPanel() {
 	})
 	a.separator()
 	ui.Text("Saved in "+tildePath(settingsPath())).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), a.faintColor())
+}
+
+// repoURL is where Lex's code, issues and releases are.
+const repoURL = "https://github.com/richardkfm/lex"
+
+// about names the app and its version, with a link to its repository.
+func (a *App) about() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("Lex").Style(s.FontSize(12.5), s.FontWeight(600), a.textColor())
+		ui.Text(versionLabel(rex.AppVersion)).Style(s.FontSize(12), s.Grow(1), s.MinWidth(0), s.SingleLine(true), a.mutedColor())
+		ui.Link("GitHub", repoURL).Style(s.FontSize(12), s.NoShrink(true),
+			s.TextColor(func() s.Color { return a.k().accent })).Tooltip("github.com/richardkfm/lex")
+	})
+}
+
+// versionLabel is how the panel shows the app's version: a build from
+// source, which no release named, has none.
+func versionLabel(v string) string {
+	if v == "" || v == "0.0.0" {
+		return "development build"
+	}
+	return "Version " + v
 }
 
 // separator is a hairline between the panel's groups.
