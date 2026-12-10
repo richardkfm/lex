@@ -1,0 +1,294 @@
+package remote
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"lex/internal/mux"
+)
+
+// markerTimeout bounds how long ssh may take to log in and answer:
+// ConnectTimeout covers only the TCP connection.
+const markerTimeout = time.Minute
+
+// sshCommand returns the ssh to run and the arguments before Lex's: ssh,
+// or $LEX_SSH, a command and its arguments split at spaces, which tests
+// put in its place.
+func sshCommand() (string, []string) {
+	if v := strings.Fields(os.Getenv("LEX_SSH")); len(v) > 0 {
+		return v[0], v[1:]
+	}
+	return sshPath(), nil
+}
+
+// process is an ssh that runs a script on the machine.
+type process struct {
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	out    *bufio.Reader
+	stderr *tail
+	once   sync.Once
+	err    error // how it exited, once stopped
+}
+
+// start runs script with sh on the machine. stdin, when not nil, is
+// what the script reads; otherwise the process's in is a pipe to it.
+func (l *Link) start(script string, stdin io.Reader) (*process, error) {
+	name, args := sshCommand()
+	// Options on the command line win over ~/.ssh/config: BatchMode,
+	// as there is no terminal to ask in, and a bound on connecting.
+	// Every other setting stays the user's. "--" keeps the host from
+	// being taken for an option; sh runs the script whatever the login
+	// shell is, fish or csh included.
+	args = append(args, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+		"--", l.host, "sh -c '"+script+"'")
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = hidden()
+	p := &process{cmd: cmd, stderr: &tail{}}
+	cmd.Stderr = p.stderr
+	var err error
+	if stdin != nil {
+		cmd.Stdin = stdin
+	} else if p.in, err = cmd.StdinPipe(); err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	p.out = bufio.NewReaderSize(out, 64<<10)
+	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, &stopError{err: fmt.Errorf("no ssh command: %w", err)}
+		}
+		return nil, err
+	}
+	return p, nil
+}
+
+// stop ends the process, if it runs, and waits for it.
+func (p *process) stop() error {
+	p.once.Do(func() {
+		if p.in != nil {
+			p.in.Close()
+		}
+		p.cmd.Process.Kill()
+		p.err = p.cmd.Wait()
+	})
+	return p.err
+}
+
+// wait waits for the process to end by itself.
+func (p *process) wait() error {
+	p.once.Do(func() {
+		if p.in != nil {
+			p.in.Close()
+		}
+		p.err = p.cmd.Wait()
+	})
+	return p.err
+}
+
+// conn is the bridge's connection: what ssh prints, and its input.
+func (p *process) conn() io.ReadWriteCloser { return &sshConn{p} }
+
+type sshConn struct{ p *process }
+
+func (c *sshConn) Read(b []byte) (int, error)  { return c.p.out.Read(b) }
+func (c *sshConn) Write(b []byte) (int, error) { return c.p.in.Write(b) }
+func (c *sshConn) Close() error {
+	c.p.stop()
+	return nil
+}
+
+// failed says why ssh ended before the script answered, from how it
+// exited and what it printed: a failure to log in stops the link, as ssh
+// would ask in a terminal.
+func (p *process) failed(why error) error {
+	p.wait()
+	msg := p.stderr.String()
+	if msg == "" {
+		msg = why.Error()
+	}
+	if code := p.cmd.ProcessState.ExitCode(); code == 255 && authFailure(msg) {
+		return &stopError{err: errors.New(msg), auth: true}
+	}
+	return errors.New(msg)
+}
+
+// authFailure tells whether ssh failed to log in without asking.
+func authFailure(msg string) bool {
+	for _, s := range []string{
+		"Permission denied", "Host key verification failed", "REMOTE HOST IDENTIFICATION HAS CHANGED",
+		"No more authentication methods", "Too many authentication failures",
+		"passphrase", "password", "Host key for", "host key",
+	} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// marker reads what the script says, past what the login printed before
+// it (a .bashrc may echo): its first line that starts with "lex-".
+func (l *Link) marker(p *process) (string, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		read := 0
+		for read < 64<<10 {
+			line, err := p.out.ReadString('\n')
+			read += len(line)
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "lex-") {
+				ch <- result{line, nil}
+				return
+			}
+			if err != nil {
+				ch <- result{"", err}
+				return
+			}
+		}
+		ch <- result{"", errors.New("the machine printed too much before Lex's answer")}
+	}()
+	t := time.NewTimer(markerTimeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.line, r.err
+	case <-t.C:
+		p.stop()
+		return "", errors.New("ssh took too long to log in")
+	case <-l.done:
+		p.stop()
+		return "", ErrClosed
+	}
+}
+
+// connect runs ssh and the bridge on the machine, first putting the
+// server there when it lacks this Lex's.
+func (l *Link) connect() (*mux.Session, *process, error) {
+	srv, err := l.servers()
+	if err != nil {
+		return nil, nil, &stopError{err: err}
+	}
+	for installed := false; ; installed = true {
+		p, err := l.start(probeScript(srv), nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		m, err := l.marker(p)
+		if err != nil {
+			if errors.Is(err, ErrClosed) {
+				return nil, nil, err
+			}
+			return nil, nil, p.failed(err)
+		}
+		word, arg, _ := strings.Cut(m, " ")
+		switch word {
+		case "lex-ok":
+			return mux.New(p.conn(), true, nil), p, nil
+		case "lex-unsupported":
+			p.stop()
+			return nil, nil, &stopError{err: fmt.Errorf("%s is %s: Lex's server runs on Linux, on x86-64 and arm64", l.host, arg)}
+		case "lex-install":
+			p.stop()
+			arch := goarch(arg)
+			b := srv[arch]
+			if b == nil {
+				return nil, nil, &stopError{err: fmt.Errorf("this Lex has no server for %s, a Linux %s machine", l.host, arg)}
+			}
+			if installed {
+				return nil, nil, fmt.Errorf("the server put on %s is not there", l.host)
+			}
+			if err := l.install(b); err != nil {
+				return nil, nil, err
+			}
+		default:
+			p.stop()
+			return nil, nil, fmt.Errorf("%s answered %q", l.host, m)
+		}
+	}
+}
+
+// install puts the server on the machine.
+func (l *Link) install(b *bundle) error {
+	tgz, err := b.archive()
+	if err != nil {
+		return &stopError{err: err}
+	}
+	p, err := l.start(installScript(b.id), bytes.NewReader(tgz))
+	if err != nil {
+		return err
+	}
+	m, err := l.marker(p)
+	if err == nil && m == "lex-installed" {
+		p.wait()
+		return nil
+	}
+	if errors.Is(err, ErrClosed) {
+		return err
+	}
+	if err == nil {
+		err = fmt.Errorf("answered %q", m)
+	}
+	err = p.failed(err)
+	if p.cmd.ProcessState != nil && p.cmd.ProcessState.ExitCode() == exitNoRun {
+		return &stopError{err: fmt.Errorf("Lex's server does not run on %s: %w", l.host, err)}
+	}
+	return fmt.Errorf("putting Lex's server on %s: %w", l.host, err)
+}
+
+// goarch is Go's name of the architecture uname -m names.
+func goarch(machine string) string {
+	switch machine {
+	case "x86_64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64", "armv8l":
+		return "arm64"
+	}
+	return machine
+}
+
+// tail keeps the last lines a process printed, for an error to say.
+type tail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 4<<10 {
+		t.buf = t.buf[len(t.buf)-2<<10:]
+	}
+	t.mu.Unlock()
+	return len(p), nil
+}
+
+// String returns its last three lines, on one.
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var lines []string
+	for _, l := range strings.Split(string(t.buf), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > 3 {
+		lines = lines[len(lines)-3:]
+	}
+	return strings.Join(lines, " ")
+}

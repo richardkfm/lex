@@ -90,7 +90,6 @@ of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
 | | |
 |---|---|
 | `main.go` | the app, its window, and `-server` |
-| `cli.go`, `panes.go` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names |
 | `state.go` | tabs, the tree of splits, panes, saving and restoring the layout |
 | `view.go`, `tabs.go`, `host.go`, `commands.go`, `settingsview.go` | the interface: title bar, tabs, panes, host popover, menus, palette and settings panel |
 | `motion.go` | how panes and tabs move, when the settings animate them |
@@ -98,8 +97,11 @@ of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
 | `programs.go` | how programs show: names and glyphs |
 | `style.go`, `settings.go` | colors, fonts, terminal themes; the settings and how they apply |
 | `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, the modes and keys of addressable panes (`modes.go`, `keys.go`), and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
+| `internal/cli` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names; in Lex and in `lex-server` |
+| `internal/mux` | the streams of one connection: what carries a machine's control connection and panes over ssh |
+| `internal/remote` | a link to another machine: runs the system's `ssh` and `lex-server bridge` there, puts the server there first, and connects again when the link is lost |
 | `internal/vt` | the server's binding of libghostty-vt, without MyGo: the sessions' screens, their snapshots and text; its tests hold it to MyGo's terminal |
-| `cmd/lex-server` | the session server alone, without the app (under 4 MiB, for remote machines) |
+| `cmd/lex-server` | the session server alone, without the app (under 4 MiB, for remote machines): `-server`, `bridge`, `check`, and the command line |
 
 Not replicated: Rex's connections to servers on other machines. Lex's
 server listens on a local socket only.
