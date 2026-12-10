@@ -73,17 +73,38 @@ func (p *pty) kill() {
 	}
 }
 
+// setSize sets the terminal's size. It reaches the descriptor through
+// SyscallConn, not Fd: Fd touches the file's poll state, which races with
+// a concurrent Read or Close, while Control holds a reference that keeps
+// the descriptor open for the ioctl.
 func setSize(f *os.File, cols, rows int) error {
 	ws := &unix.Winsize{Col: uint16(clamp(cols)), Row: uint16(clamp(rows))}
-	return unix.IoctlSetWinsize(int(f.Fd()), unix.TIOCSWINSZ, ws)
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ioErr error
+	if err := rc.Control(func(fd uintptr) {
+		ioErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, ws)
+	}); err != nil {
+		return err
+	}
+	return ioErr
 }
 
 func clamp(v int) int { return max(1, min(v, 0xFFFF)) }
 
 // foreground returns the process group in the foreground of the terminal.
+// Like setSize, it goes through SyscallConn, not Fd.
 func (p *pty) foreground() int {
-	pg, err := unix.IoctlGetInt(int(p.master.Fd()), unix.TIOCGPGRP)
+	rc, err := p.master.SyscallConn()
 	if err != nil {
+		return 0
+	}
+	pg, ioErr := 0, error(nil)
+	if err := rc.Control(func(fd uintptr) {
+		pg, ioErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+	}); err != nil || ioErr != nil {
 		return 0
 	}
 	return pg
