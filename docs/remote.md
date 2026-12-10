@@ -12,6 +12,7 @@ as they are.
 Run **New Tab on Host…** from the command palette (Ctrl+Shift+P; on
 macOS also the Shell menu). The palette then lists:
 
+- your saved machines, by their label (see below),
 - the hosts you opened tabs on lately,
 - the `Host` entries of `~/.ssh/config`,
 - **Connect to …** with what you type, as you would type it after `ssh`:
@@ -26,6 +27,24 @@ opens a local tab again.
 The host chip in the title bar follows the active tab: it shows the
 machine's name and its state (*Connecting*, *Offline*…), and once
 connected, its OS. Its popover has **Reconnect** and **Disconnect**.
+
+### Saved machines
+
+**Settings ▸ Machines** keeps the machines you use often. Each has:
+
+- a **label**, which Lex shows for it: in the palette, the panes' headers
+  and the host chip (`Build box:~/src`);
+- its **host**, as you would type it after `ssh`;
+- a **start directory** for its new tabs, as `~/src`; the home directory
+  when empty;
+- a **color**, which its panes take instead of the remote tint, so that
+  production and staging look apart (it shows even with the remote tint
+  off);
+- **Open at launch**, for a tab on it each time Lex starts, unless one
+  was restored.
+
+A tab belongs to the host, not to the machine: changing or removing a
+saved machine leaves its open tabs on that host.
 
 ## What you need
 

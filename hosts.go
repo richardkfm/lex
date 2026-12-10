@@ -530,7 +530,11 @@ func (a *App) newHostTab(name string) {
 		} else {
 			a.openHost(name, true)
 		}
-		a.newTab(name, "")
+		dir := ""
+		if m := prefs.machine(name); m != nil {
+			dir = m.Dir
+		}
+		a.newTab(name, dir)
 	}
 }
 

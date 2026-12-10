@@ -56,6 +56,9 @@ type settings struct {
 	NoTintContainer bool   `json:"noTintContainer,omitempty"`
 	TintAgents      bool   `json:"tintAgents,omitempty"`
 
+	// Machines are the machines the user saved (machines.go).
+	Machines []machine `json:"machines,omitempty"`
+
 	// Font is the family of the terminals' text, one of the system's:
 	// JetBrains Mono, which Lex embeds, when empty. UIFont is the family
 	// of the rest of the window's text: the system's when empty.

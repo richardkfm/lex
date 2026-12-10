@@ -16,16 +16,18 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   a headless libghostty-vt emulator and sends a snapshot on attach, so
   full-screen programs (lazygit, vim, htop…) come back exactly.
 - **Remote sessions.** A tab can belong to another machine: **New Tab on
-  Host…** opens one over ssh, from your recent hosts, `~/.ssh/config` or
-  what you type. Lex copies its session server there the first time
+  Host…** opens one over ssh, from your saved machines, recent hosts,
+  `~/.ssh/config` or what you type. Lex copies its session server there the first time
   (about 2.5 MB, into your home directory) and runs it, so the shells and
   their programs live on that machine: a dropped link, a sleeping laptop
   or quitting Lex ends nothing, and the panes reattach with their screens.
   One ssh connection per host carries all its panes; while it is down,
   the panes say why and when Lex tries again, with **Reconnect**. Remote
   panes show `host:dir` and take the remote tint, and the host chip
-  follows the active tab. Linux machines on x86-64 or arm64, with key or
-  agent logins. See [Remote sessions](remote.md).
+  follows the active tab. Saved machines (Settings ▸ Machines) have a
+  label, a color, a start directory and can open at launch. Linux machines
+  on x86-64 or arm64; keys, the agent, or a password and a code from an
+  authenticator app. See [Remote sessions](remote.md).
 - **Program activity.** The server watches each terminal's foreground
   process (`tcgetpgrp`, `/proc`, `sysctl`, `proc_pidinfo`; on Windows, the
   shell's newest child, its command line and directory): headers and tabs
