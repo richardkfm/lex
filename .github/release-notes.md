@@ -16,6 +16,10 @@ Applications. It isn't notarized, so macOS refuses to open it the first time: ch
 System Settings ▸ Privacy & Security. It is built and tested by CI but not yet tried on a Mac by hand;
 please report what doesn't work.
 
+`lex-server-<version>-linux-arm64.tar.gz` is the session server for arm64 Linux machines that Lex opens
+tabs on over ssh. Lex downloads it from here when it first needs it: you don't need to download it
+yourself.
+
 `SHA256SUMS` lists the checksums of the files.
 
 Lex is forked from [GoRex](https://github.com/egoist/gorex) by EGOIST, after

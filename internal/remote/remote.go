@@ -73,8 +73,13 @@ type Status struct {
 type Options struct {
 	// Servers is the directory holding the server Lex puts on machines:
 	// linux-amd64/ and linux-arm64/, each with lex-server and
-	// libghostty-vt.so. A machine of an architecture it lacks is Stopped.
+	// libghostty-vt.so, or in their place linux-<arch>.json, a Manifest
+	// of one to download. A machine of an architecture it lacks is
+	// Stopped.
 	Servers string
+	// Cache is the directory where the servers downloaded are kept, or ""
+	// to keep none.
+	Cache string
 	// OnStatus, when set, is called as the link's status changes, from
 	// the link's goroutine.
 	OnStatus func(Status)

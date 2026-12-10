@@ -224,9 +224,9 @@ func (l *Link) connect() (*mux.Session, *process, error) {
 
 // install puts the server on the machine.
 func (l *Link) install(b *bundle) error {
-	tgz, err := b.archive()
+	tgz, err := l.archive(b)
 	if err != nil {
-		return &stopError{err: err}
+		return err
 	}
 	p, err := l.start(installScript(b.id), bytes.NewReader(tgz))
 	if err != nil {

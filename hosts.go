@@ -67,6 +67,16 @@ func remoteServers() string {
 	return filepath.Join(dir, "remote")
 }
 
+// remoteCache is where Lex keeps the servers it downloads, for the
+// machines its packages have none for (arm64).
+func remoteCache() string {
+	dir, err := mygo.App.Path(mygo.PathCache)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "servers")
+}
+
 // host returns the connection to a host, made and started as first asked
 // for.
 func (a *App) host(name string) *hostConn {
@@ -80,6 +90,7 @@ func (a *App) host(name string) *hostConn {
 	a.hosts[name] = hc
 	link, err := remote.New(name, remote.Options{
 		Servers: remoteServers(),
+		Cache:   remoteCache(),
 		OnStatus: func(st remote.Status) {
 			a.update(func() {
 				if hc.link != nil && a.hosts[name] == hc {
