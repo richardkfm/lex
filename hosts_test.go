@@ -29,10 +29,31 @@ import (
 // fakeSSH runs the command on this machine, as a user whose home is
 // $FAKE_HOME; $FAKE_SSH_FAIL=net has it fail as ssh does when the host
 // cannot be reached (internal/remote's tests have the same).
+// $FAKE_SSH_ASK has it ask for the password $FAKE_SSH_PASSWORD and the
+// code $FAKE_SSH_CODE, through $SSH_ASKPASS, counting in $FAKE_HOME/asked,
+// unless the key given with -i is in $FAKE_HOME/.ssh/authorized_keys; and
+// fail under BatchMode.
 const fakeSSH = `#!/bin/sh
 case "$FAKE_SSH_FAIL" in
 net) echo "ssh: connect to host host port 22: Connection refused" >&2; exit 255;;
 esac
+key= prev=
+for x in "$@"; do
+	[ "$x" = -- ] && break
+	[ "$prev" = -i ] && key=$x
+	prev=$x
+done
+keyed() {
+	[ -n "$key" ] && [ -f "$key.pub" ] && grep -qF "$(cut -d' ' -f2 "$key.pub")" "$FAKE_HOME/.ssh/authorized_keys" 2>/dev/null
+}
+if [ -n "$FAKE_SSH_ASK" ] && ! keyed; then
+	case " $* " in *" BatchMode=yes "*) echo "me@host: Permission denied (publickey,password,keyboard-interactive)." >&2; exit 255;; esac
+	echo asked >> "$FAKE_HOME/asked"
+	a=$("$SSH_ASKPASS" "me@host's password: ") && [ "$a" = "$FAKE_SSH_PASSWORD" ] ||
+		{ echo "me@host: Permission denied (password)." >&2; exit 255; }
+	a=$("$SSH_ASKPASS" "(me@host) Verification code: ") && [ "$a" = "$FAKE_SSH_CODE" ] ||
+		{ echo "me@host: Permission denied (keyboard-interactive)." >&2; exit 255; }
+fi
 while [ "$1" != "--" ]; do shift; done
 shift 2
 HOME="$FAKE_HOME" exec /bin/sh -c "$1"
@@ -93,6 +114,7 @@ func newRemoteTestApp(t *testing.T) (*App, *ui.Tester) {
 	t.Setenv("LEX_REMOTE_SERVERS", servers)
 	t.Setenv("FAKE_HOME", home)
 	t.Setenv("FAKE_SSH_FAIL", "")
+	t.Setenv("FAKE_SSH_ASK", "")
 	a, tt := newTestApp(t)
 	t.Cleanup(func() {
 		// End the machine's server, through a link of its own.

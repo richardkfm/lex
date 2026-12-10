@@ -29,13 +29,29 @@ var servers string
 // $FAKE_SSH_FAIL makes it fail as ssh does when it cannot log in (auth)
 // or reach the host (net); $FAKE_SSH_JUNK has the login print before the
 // command, as a .bashrc may; $FAKE_SSH_UNAME puts a uname of that answer
-// on the PATH.
+// on the PATH. $FAKE_SSH_ASK has it ask, through $SSH_ASKPASS, whether to
+// trust the host's key (hostkey), the password (password, which is
+// $FAKE_SSH_PASSWORD) and a one-time code (code, $FAKE_SSH_CODE), in
+// that order, and fail without asking under BatchMode.
 const fakeSSH = `#!/bin/sh
 echo "$*" >> "$FAKE_SSH_LOG"
 case "$FAKE_SSH_FAIL" in
 auth) echo "me@host: Permission denied (publickey)." >&2; exit 255;;
 net) echo "ssh: connect to host host port 22: Connection refused" >&2; exit 255;;
 esac
+if [ -n "$FAKE_SSH_ASK" ]; then
+	case " $* " in *" BatchMode=yes "*) echo "me@host: Permission denied (publickey,password,keyboard-interactive)." >&2; exit 255;; esac
+	ask() {
+		echo "asked $1" >> "$FAKE_SSH_LOG"
+		a=$("$SSH_ASKPASS" "$2") || { echo "me@host: Permission denied (keyboard-interactive)." >&2; exit 255; }
+		[ "$a" = "$3" ] || { echo "me@host: Permission denied (keyboard-interactive)." >&2; exit 255; }
+	}
+	case ",$FAKE_SSH_ASK," in *,hostkey,*) ask hostkey "The authenticity of host 'host (127.0.0.1)' can't be established.
+ED25519 key fingerprint is SHA256:abc.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? " yes;; esac
+	case ",$FAKE_SSH_ASK," in *,password,*) ask password "me@host's password: " "$FAKE_SSH_PASSWORD";; esac
+	case ",$FAKE_SSH_ASK," in *,code,*) ask code "(me@host) Verification code: " "$FAKE_SSH_CODE";; esac
+fi
 while [ "$1" != "--" ]; do shift; done
 shift 2
 [ -n "$FAKE_SSH_JUNK" ] && echo "Welcome, from .bashrc"
@@ -49,6 +65,7 @@ HOME="$FAKE_HOME" exec /bin/sh -c "$1"
 `
 
 func TestMain(m *testing.M) {
+	AskpassMain() // ssh runs this test as its askpass
 	code, err := setup(m)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "remote:", err)
@@ -111,25 +128,28 @@ func newMachine(t *testing.T) *machine {
 	m := &machine{home: home, log: filepath.Join(home, "ssh.log")}
 	t.Setenv("FAKE_HOME", home)
 	t.Setenv("FAKE_SSH_LOG", m.log)
-	for _, k := range []string{"FAKE_SSH_FAIL", "FAKE_SSH_JUNK", "FAKE_SSH_UNAME"} {
+	for _, k := range []string{"FAKE_SSH_FAIL", "FAKE_SSH_JUNK", "FAKE_SSH_UNAME", "FAKE_SSH_ASK", "FAKE_SSH_PASSWORD", "FAKE_SSH_CODE"} {
 		t.Setenv(k, "")
 	}
 	return m
 }
 
-// runs returns how many times ssh ran, and how many of those installed.
-func (m *machine) runs() (all, installs int) {
+// runs returns how many times ssh ran.
+func (m *machine) runs() (all int) {
 	b, _ := os.ReadFile(m.log)
 	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if l == "" {
-			continue
-		}
-		all++
-		if strings.Contains(l, "lex-installed") {
-			installs++
+		if l != "" && !strings.HasPrefix(l, "asked ") {
+			all++
 		}
 	}
 	return
+}
+
+// installed returns how many times the link sent the server.
+func (l *Link) installed() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.installs
 }
 
 // statuses collects a link's statuses.
@@ -229,8 +249,8 @@ func TestLink(t *testing.T) {
 		c.Close()
 	}()
 	sts.waitFor(t, Online)
-	if all, installs := m.runs(); all != 3 || installs != 1 {
-		t.Errorf("%d runs of ssh, %d installs: want a probe, an install and a probe", all, installs)
+	if all, installs := m.runs(), l.installed(); all != 1 || installs != 1 {
+		t.Errorf("%d runs of ssh, %d installs: want one probe that installs", all, installs)
 	}
 	srv, _ := l.servers()
 	dir := filepath.Join(m.home, ".local", "share", "lex", "server", srv[runtime.GOARCH].id)
@@ -264,7 +284,7 @@ func TestLink(t *testing.T) {
 	mark = out.len()
 	s.Write([]byte("echo ba''ck\n"))
 	out.waitFor(t, mark, "back")
-	if all, installs := m.runs(); all != 4 || installs != 1 {
+	if all, installs := m.runs(), l.installed(); all != 2 || installs != 1 {
 		t.Errorf("%d runs of ssh, %d installs: want one more probe", all, installs)
 	}
 
@@ -313,7 +333,7 @@ func TestLinkAuth(t *testing.T) {
 		t.Errorf("dial: %v", err)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	if all, _ := m.runs(); all != 1 {
+	if all := m.runs(); all != 1 {
 		t.Errorf("%d runs of ssh: a stopped link tried again", all)
 	}
 	t.Setenv("FAKE_SSH_FAIL", "")
@@ -345,7 +365,7 @@ func TestLinkWaits(t *testing.T) {
 	if d := time.Until(st.RetryAt); d < minWait || d > 2*minWait {
 		t.Errorf("waiting %v the second time", d)
 	}
-	if all, _ := m.runs(); all != 2 {
+	if all := m.runs(); all != 2 {
 		t.Errorf("%d runs of ssh", all)
 	}
 	dialed := make(chan error, 1)

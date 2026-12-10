@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"lex/internal/remote"
 	"lex/internal/rex"
@@ -49,6 +50,15 @@ type hostConn struct {
 	// is back; busy counts requests that keep the link open meanwhile.
 	kills []string
 	busy  int
+	// prompted tells that Lex had the link log in, asking the user, since
+	// the host was last online: it does so once, as the user comes back to
+	// its tab, never again by itself after a Cancel.
+	prompted bool
+	// answer is what the user types for the link's question.
+	answer *ui.Signal[string]
+	// offerKey tells that logging in took a password: Lex offers to set up
+	// a key for the next times.
+	offerKey bool
 }
 
 // usable tells whether the host's server can take requests.
@@ -79,25 +89,33 @@ func remoteCache() string {
 
 // host returns the connection to a host, made and started as first asked
 // for.
-func (a *App) host(name string) *hostConn {
+func (a *App) host(name string) *hostConn { return a.openHost(name, false) }
+
+// openHost is host; a link it makes logs in as ssh does when ask is set,
+// asking the user (a password, a code), for a tab the user opens: a tab
+// restored as Lex starts asks nothing until it shows (autoLogin).
+func (a *App) openHost(name string, ask bool) *hostConn {
 	if hc := a.hosts[name]; hc != nil {
 		return hc
 	}
 	if a.hosts == nil {
 		a.hosts = map[string]*hostConn{}
 	}
-	hc := &hostConn{name: name}
+	hc := &hostConn{name: name, answer: ui.NewSignal("")}
 	a.hosts[name] = hc
+	identity := ""
+	if hostsFile().keyed(name) {
+		identity = keyPath()
+	}
 	link, err := remote.New(name, remote.Options{
-		Servers: remoteServers(),
-		Cache:   remoteCache(),
+		Servers:  remoteServers(),
+		Cache:    remoteCache(),
+		Ask:      ask,
+		Identity: identity,
 		OnStatus: func(st remote.Status) {
 			a.update(func() {
 				if hc.link != nil && a.hosts[name] == hc {
-					hc.status = st
-					if st.State == remote.Waiting {
-						a.tickUntil(st.RetryAt)
-					}
+					a.hostStatus(hc, st)
 				}
 			})
 		},
@@ -505,6 +523,13 @@ func (a *App) endHost(name string) {
 // home directory, as ssh does.
 func (a *App) newHostTab(name string) {
 	if name = strings.TrimSpace(name); name != "" {
+		if hc := a.hosts[name]; hc != nil {
+			if hc.status.State == remote.Stopped && hc.status.Auth {
+				a.logIn(name)
+			}
+		} else {
+			a.openHost(name, true)
+		}
 		a.newTab(name, "")
 	}
 }
@@ -533,10 +558,16 @@ func (a *App) hostState(name string) (word, sentence string, ok bool) {
 			return "Needs server", needSentence(name, n, why), false
 		}
 		if st.Auth {
-			return "Needs login", "ssh could not log in to " + name + " without asking: " + why +
-				"\n\nLex logs in as ssh -o BatchMode=yes does. Log In to " + name + "… runs ssh in a pane, to accept its host key; a key with a passphrase goes in the agent (ssh-add).", false
+			if st.Interactive && !st.Asked {
+				return "Needs login", "ssh could not log in to " + name + ": " + why +
+					"\n\nIt asked nothing that Lex could show: an ssh before OpenSSH 8.4 may ask only in a terminal. " +
+					"Log In in a Terminal runs ssh in a pane, which asks there; a key with a passphrase goes in the agent (ssh-add).", false
+			}
+			return "Needs login", "Log in to " + name + " to connect again: ssh asks for a password or a code, which Lex does not keep.", false
 		}
 		return "Stopped", why, false
+	case remote.Asking:
+		return "Logging in", "Logging in to " + name + "…", false
 	case remote.Waiting:
 		in := max(time.Until(st.RetryAt).Round(time.Second), 0)
 		return "Offline", "Lex cannot reach " + name + ": " + why + "\n\nTrying again in " + in.String() + ".", false
@@ -556,30 +587,43 @@ func recentPath() string { return filepath.Join(rex.Dir(), "hosts.json") }
 
 type recentFile struct {
 	Recent []string `json:"recent"`
+	// Keyed are the hosts Lex set up its key on (keyPath); NoKey those
+	// whose user declined.
+	Keyed []string `json:"keyed,omitempty"`
+	NoKey []string `json:"noKey,omitempty"`
 }
 
-func loadRecentHosts() []string {
+func hostsFile() recentFile {
 	var f recentFile
 	if b, err := os.ReadFile(recentPath()); err == nil {
 		json.Unmarshal(b, &f)
 	}
-	return f.Recent
+	return f
 }
+
+func (f recentFile) keyed(name string) bool { return slices.Contains(f.Keyed, name) }
+
+func (f recentFile) save() {
+	b, _ := json.MarshalIndent(f, "", "  ")
+	if err := os.WriteFile(recentPath(), append(b, '\n'), 0o600); err != nil {
+		log.Printf("hosts: %v", err)
+	}
+}
+
+func loadRecentHosts() []string { return hostsFile().Recent }
 
 // rememberHost puts a host first among the recent ones.
 func (a *App) rememberHost(name string) {
-	old := loadRecentHosts()
-	hosts := append([]string{name}, slices.DeleteFunc(slices.Clone(old), func(h string) bool { return h == name })...)
+	f := hostsFile()
+	hosts := append([]string{name}, slices.DeleteFunc(slices.Clone(f.Recent), func(h string) bool { return h == name })...)
 	if len(hosts) > recentHosts {
 		hosts = hosts[:recentHosts]
 	}
-	if slices.Equal(hosts, old) {
+	if slices.Equal(hosts, f.Recent) {
 		return
 	}
-	b, _ := json.MarshalIndent(recentFile{Recent: hosts}, "", "  ")
-	if err := os.WriteFile(recentPath(), append(b, '\n'), 0o600); err != nil {
-		log.Printf("recent hosts: %v", err)
-	}
+	f.Recent = hosts
+	f.save()
 }
 
 // hostChoices are the hosts the palette offers to open a tab on: the

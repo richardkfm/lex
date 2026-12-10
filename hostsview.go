@@ -83,7 +83,8 @@ func (a *App) hostCommands(match func(string) bool) []paletteItem {
 			add("Reconnect to "+name, func() { a.retryHost(name) })
 		}
 		if hc.status.State == remote.Stopped && hc.status.Auth {
-			add("Log In to "+name+"…", func() { a.loginHost(name) })
+			add("Log In to "+name, func() { a.logIn(name) })
+			add("Log In to "+name+" in a Terminal…", func() { a.loginHost(name) })
 		}
 		add("Disconnect from "+name, func() { a.disconnectHost(name) })
 		add("End All Sessions on "+name, func() { a.endHost(name) })
@@ -126,6 +127,17 @@ func (a *App) hostOverlay(p *Pane) {
 			s.Background(func() s.Color { return a.overImage(a.k().card).Alpha(0.86) }))
 		box.OnPress(func(bool) {}) // the terminal under it takes no clicks
 		box.Children(func() {
+			ui.Show(func() bool { return a.questionOf(p) != nil }, func() { a.questionForm(p) })
+			ui.Show(func() bool { return a.questionOf(p) == nil }, func() { a.hostStateBox(p) })
+		})
+	})
+}
+
+// hostStateBox says why a pane's host cannot be used, and offers what
+// can be done.
+func (a *App) hostStateBox(p *Pane) {
+	ui.Column().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+		{
 			text := func() string {
 				a.watch()
 				if p.failed != "" {
@@ -164,15 +176,21 @@ func (a *App) hostOverlay(p *Pane) {
 				}, func() {
 					a.textButton("Reconnect").OnClick(a.act(func() { a.retryHost(p.host) }))
 				})
-				ui.Show(func() bool {
+				auth := func() *remote.Status {
 					a.watch()
-					hc := a.hosts[p.host]
-					return hc != nil && hc.status.State == remote.Stopped && hc.status.Auth
-				}, func() {
-					a.textButton("Log In…").OnClick(a.act(func() { a.loginHost(p.host) }))
+					if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped && hc.status.Auth {
+						return &hc.status
+					}
+					return nil
+				}
+				ui.Show(func() bool { return auth() != nil }, func() {
+					a.textButton("Log In").OnClick(a.act(func() { a.logIn(p.host) }))
+				})
+				ui.Show(func() bool { st := auth(); return st != nil && st.Interactive && !st.Asked }, func() {
+					a.textButton("Log In in a Terminal…").OnClick(a.act(func() { a.loginHost(p.host) }))
 				})
 			})
-		})
+		}
 	})
 }
 

@@ -21,10 +21,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/cli"
+	"lex/internal/remote"
 	"lex/internal/rex"
 )
 
 func main() {
+	// ssh runs Lex to ask for a password (internal/remote).
+	remote.AskpassMain()
 	// -server runs the session server; other arguments are AppKit's, as
 	// -NSWindowResizeTime, which it reads itself.
 	if v := mygo.App.Version(); v != "" {
@@ -126,6 +129,7 @@ func (a *App) open() {
 	}
 	win := mygo.NewWindow(opts)
 	a.win = win
+	win.OnFocus(func() { a.update(a.autoLogin) })
 	if !a.restore() {
 		home, _ := os.UserHomeDir()
 		a.newTab("", home)

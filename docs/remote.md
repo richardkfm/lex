@@ -42,16 +42,37 @@ On this computer:
 - **OpenSSH's `ssh`**: on Linux and macOS it is there, and Windows 10 1809
   and later ship it (*Settings ▸ Apps ▸ Optional features ▸ OpenSSH Client*
   when it was removed).
-- **Logging in without a prompt**: a key without a passphrase, or one in
-  your ssh agent. Lex runs ssh with `BatchMode=yes`, so ssh cannot ask for
-  a password, a passphrase or whether to trust a new host key. When it
-  would, the tab says so and offers **Log In…**, which opens a pane
-  running `ssh <host> true`: answer ssh there (accept the host key,
-  unlock the agent), and Lex connects as that pane ends. Hosts that only
-  take a password don't work yet.
+- **A way to log in**: a key, your ssh agent, or a password, with or
+  without a code from an authenticator app.
 
 Lex runs ssh as you would, so `~/.ssh/config` applies: `User`, `Port`,
 `IdentityFile`, `ProxyJump` and the rest.
+
+### Passwords and codes
+
+With a key or an agent, nothing asks. When ssh asks something instead (a
+password, a code from your phone, the passphrase of a key, whether to
+trust a host key it does not know), the question shows in the tab, and
+Lex sends ssh your answer. Lex keeps no password.
+
+Lex asks only when you act: as you open a tab on the host, click
+**Log In**, or come back to a tab whose link dropped. The tries Lex makes
+by itself as the network comes back ask nothing, so no question waits for
+you while you are away: when one would ask, the host waits until you come
+back to its tab, then asks once. After **Cancel**, it waits for **Log In**.
+
+After you log in with a password, Lex offers to **Use a Key** from then on:
+it makes a key of its own (`ssh/id_ed25519` in Lex's data directory,
+without a passphrase), and adds it to `~/.ssh/authorized_keys` on the host
+over the open link. Its next logins ask nothing, unless the host asks for a
+code as well. **Don't Ask Again** keeps it from offering for that host.
+
+Questions in the tab need an ssh that runs the program named by
+`SSH_ASKPASS` when it has no terminal, as OpenSSH 8.4 and later do; the
+one some versions of Windows ship may not. When ssh asks nothing Lex can
+show, the tab offers
+**Log In in a Terminal…**, which opens a pane running `ssh <host> true`:
+answer ssh there, and Lex connects as that pane ends.
 
 ## When the link drops
 

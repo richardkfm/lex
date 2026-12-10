@@ -341,6 +341,8 @@ func (s *Server) do(req Request) (any, error) {
 			return nil, err
 		}
 		return ss.capture(req.Lines, req.All), nil
+	case "authorize":
+		return nil, authorize(string(req.Data))
 	case "shutdown":
 		go func() {
 			time.Sleep(50 * time.Millisecond)

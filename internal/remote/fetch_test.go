@@ -78,7 +78,7 @@ func TestLinkFetches(t *testing.T) {
 		c.Shutdown()
 		c.Close()
 		l.Close()
-		if _, installs := m.runs(); installs != 1 {
+		if installs := l.installed(); installs != 1 {
 			t.Errorf("link %d: %d installs", i, installs)
 		}
 		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id, "lex-server")); err != nil {
@@ -127,8 +127,11 @@ func TestLinkFetchFails(t *testing.T) {
 			t.Errorf("%s: stopped with %v, need %+v", tc.path, st.Err, st.Need)
 		}
 		l.Close()
-		if _, installs := m.runs(); installs != 0 {
-			t.Errorf("%s: %d installs", tc.path, installs)
+		if all := m.runs(); all != 2 {
+			t.Errorf("%s: %d runs of ssh", tc.path, all)
+		}
+		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id)); err == nil {
+			t.Errorf("%s: installed", tc.path)
 		}
 	}
 }
