@@ -386,6 +386,13 @@ func TestSettingsPanel(t *testing.T) {
 	click("Blinking cursor")
 	click("Bigger Text")
 	click("General")
+	if !tt.HasExactText(versionLabel(rex.AppVersion)) {
+		t.Errorf("General shows no version; texts %q", tt.Texts())
+	}
+	click("GitHub")
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{repoURL}) {
+		t.Errorf("the GitHub link opened %q", got)
+	}
 	click("Done notifications")
 	want := settings{FontSize: defaultFontSize + 1, LineHeight: 1.2, Cursor: "bar", NoBlink: true, NoLigatures: true, NoNotify: true}
 	if !reflect.DeepEqual(prefs, want) {

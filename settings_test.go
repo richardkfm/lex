@@ -425,3 +425,11 @@ func TestPaneTints(t *testing.T) {
 		t.Error("a kind's switch changed while tints were off")
 	}
 }
+
+func TestVersionLabel(t *testing.T) {
+	for v, want := range map[string]string{"": "development build", "0.0.0": "development build", "0.9.0": "Version 0.9.0"} {
+		if got := versionLabel(v); got != want {
+			t.Errorf("versionLabel(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
