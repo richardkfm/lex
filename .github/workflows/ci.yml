@@ -5,9 +5,9 @@ name: CI
 # session server Lex puts on other machines (tools/remoteserver). The
 # release workflow calls it with release: true, which builds them at the
 # tag's version and uploads them to the tag's release, with the server
-# for arm64 machines that Lex downloads from there. macOS is experimental:
-# its tests and build run on their own, and a release goes out without
-# the disk image when they fail.
+# for arm64 machines that Lex downloads from there. macOS's tests and
+# build run on their own, and a release goes out without the disk image
+# when they fail.
 
 on:
   push:
@@ -67,8 +67,8 @@ jobs:
             exit 1
           fi
 
-  # On its own, so that a failure on macOS, which is experimental, holds up
-  # neither the Windows and Linux builds nor their release.
+  # On its own, so that a failure on macOS holds up neither the Windows
+  # and Linux builds nor their release.
   test-macos:
     name: Test (macos-latest)
     runs-on: macos-latest # Apple Silicon

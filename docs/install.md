@@ -66,9 +66,8 @@ does. `SHA256SUMS` lists the checksums of the files.
 
 ## macOS
 
-Experimental: built and tested by CI on Apple Silicon, but not yet tried
-on a Mac by hand, so tell us in an issue what doesn't work. macOS 13 or
-later, on Apple Silicon (M1 and later); there is no build for Intel Macs.
+macOS 13 or later, on Apple Silicon (M1 and later); there is no build for
+Intel Macs. Built and tested by CI, and tried on a Mac since v0.9.0.
 
 Open `Lex-<version>-macos-arm64.dmg` and drag Lex to Applications. Lex is
 signed ad hoc, not with an Apple Developer ID, and isn't notarized, so the
