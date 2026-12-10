@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func TestMigrateAppearance(t *testing.T) {
 	} {
 		got := tc.in
 		got.migrate()
-		if got != tc.want {
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%+v migrated to %+v, want %+v", tc.in, got, tc.want)
 		}
 	}

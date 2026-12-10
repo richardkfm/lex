@@ -23,7 +23,7 @@ func (a *App) hostChip() {
 			if hc := a.hosts[t.Host]; ok && hc != nil {
 				model = hc.hello.Host.OS
 			}
-			return t.Host, model, "network-workgroup"
+			return hostLabel(t.Host), model, "network-workgroup"
 		}
 		h := a.hello.Host
 		name, model = h.Name, h.Model

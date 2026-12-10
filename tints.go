@@ -153,7 +153,10 @@ type tint struct {
 // unless what runs in it is of another kind.
 func (p *Pane) tint(k *colors) tint {
 	kind := paneKind(p.info)
-	if kind == "" && p.host != "" {
+	if p.host != "" && (kind == "" || kind == "remote") {
+		if t, ok := hostTint(k, p.host); ok {
+			return t
+		}
 		kind = "remote"
 	}
 	return kindTint(k, kind)

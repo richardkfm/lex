@@ -99,10 +99,12 @@ type Pane struct {
 
 // App is the state of Lex's window.
 type App struct {
-	win    *mygo.Window
-	client *rex.Client
-	hello  rex.Hello
-	err    string
+	// machineDraft is the saved machine the settings edit, if any.
+	machineDraft *machineDraft
+	win          *mygo.Window
+	client       *rex.Client
+	hello        rex.Hello
+	err          string
 	// hosts are the connections to the other machines tabs run on.
 	hosts map[string]*hostConn
 
@@ -626,10 +628,11 @@ func (p *Pane) label() (name, detail string) {
 	}
 	name, detail = p.ownLabel()
 	if p.host != "" {
+		host := hostLabel(p.host)
 		if detail == "" {
-			return name, p.host
+			return name, host
 		}
-		return name, p.host + ":" + detail
+		return name, host + ":" + detail
 	}
 	return name, detail
 }

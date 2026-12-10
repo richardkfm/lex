@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -387,7 +388,7 @@ func TestSettingsPanel(t *testing.T) {
 	click("General")
 	click("Done notifications")
 	want := settings{FontSize: defaultFontSize + 1, LineHeight: 1.2, Cursor: "bar", NoBlink: true, NoLigatures: true, NoNotify: true}
-	if prefs != want {
+	if !reflect.DeepEqual(prefs, want) {
 		t.Fatalf("settings after the clicks: %+v, want %+v", prefs, want)
 	}
 	if termFont.LineHeight != 1.2 || termFont.Size != defaultFontSize+1 || !slices.Contains(termFont.Features, "-calt") {

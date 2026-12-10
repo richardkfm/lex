@@ -134,6 +134,7 @@ func (a *App) open() {
 		home, _ := os.UserHomeDir()
 		a.newTab("", home)
 	}
+	a.openMachines()
 	a.changed()
 	go a.poll(win, client)
 	a.debugHook()

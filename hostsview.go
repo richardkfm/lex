@@ -38,12 +38,22 @@ func (a *App) hostItems(query string) []paletteItem {
 	lq := strings.ToLower(q)
 	match := func(s string) bool { return lq == "" || fuzzy(strings.ToLower(s), lq) }
 	var items []paletteItem
-	if q != "" && !slices.Contains(a.hostList, q) && checkHostName(q) {
-		items = append(items, paletteItem{title: "Connect to " + q, detail: "over ssh", glyph: "network-workgroup",
-			run: func() { a.newHostTab(q) }})
+	saved := func(q string) bool {
+		return slices.ContainsFunc(prefs.Machines, func(m machine) bool { return m.Host == q || m.Label == q })
+	}
+	for _, m := range prefs.Machines {
+		if !match(m.Label) && !match(m.Host) {
+			continue
+		}
+		detail := m.Host
+		if hc := a.hosts[m.Host]; hc != nil {
+			word, _, _ := a.hostState(m.Host)
+			detail += " · " + word
+		}
+		items = append(items, paletteItem{title: m.Label, detail: detail, glyph: "network-workgroup", run: func() { a.newHostTab(m.Host) }})
 	}
 	for _, h := range a.hostList {
-		if !match(h) {
+		if !match(h) || prefs.machine(h) != nil {
 			continue
 		}
 		detail := ""
@@ -51,6 +61,12 @@ func (a *App) hostItems(query string) []paletteItem {
 			detail, _, _ = a.hostState(h)
 		}
 		items = append(items, paletteItem{title: h, detail: detail, glyph: "network-workgroup", run: func() { a.newHostTab(h) }})
+	}
+	// What is typed comes after the hosts it matches, first when it
+	// matches none.
+	if q != "" && !slices.Contains(a.hostList, q) && !saved(q) && checkHostName(q) {
+		items = append(items, paletteItem{title: "Connect to " + q, detail: "over ssh", glyph: "network-workgroup",
+			run: func() { a.newHostTab(q) }})
 	}
 	if local := thisMachine(); match(local + " local") {
 		items = append(items, paletteItem{title: local, detail: "a tab here", glyph: "computer",
@@ -280,7 +296,7 @@ func (a *App) remotePanel(name string) {
 			ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), s.TextColor(k.tileFg))
 		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(name).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
+			ui.Text(hostLabel(name)).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				dot := k.attention
 				if ok {
@@ -288,8 +304,11 @@ func (a *App) remotePanel(name string) {
 				}
 				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(dot))
 				where := "over ssh"
+				if hostLabel(name) != name {
+					where = name + " · over ssh"
+				}
 				if h.Name != "" && h.Name != name {
-					where = h.Name + " · over ssh"
+					where = h.Name + " · " + where
 				}
 				ui.Text(where+" · "+strings.ToLower(word)).Style(s.FontSize(12), s.TextColor(k.textFaint), s.SingleLine(true))
 			})
