@@ -27,6 +27,7 @@ lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, 
 lex capture right                  # its last lines, as many as the pane is high
 lex capture codex --lines 200      # or the last 200, or --all with the scrollback
 lex capture . --json               # this pane, with whether a full-screen program shows
+lex help                           # the usage: lex alone, or with a word it does not know, prints it too
 ```
 
 A command names a pane in one of these ways:
@@ -45,8 +46,30 @@ screen, as Codex, vim or htop do: their screen has no scrollback, so that
 `capture`, however many rows it wraps to. `send --paste` sends text in
 the brackets of a paste when the program asked for them, so that Claude
 Code or Codex take a prompt of several lines as one message, and
-`--enter` presses Enter a moment after the text, as a key of its own.
+`--enter` presses Enter a moment after the text, as a key of its own,
+and drops the newline that ends text from stdin, as a heredoc's.
 `list --json` and `capture --json` give everything as JSON, for scripts.
+
+## Claude Code
+
+An agent knows nothing of `lex` until something tells it. Turn on
+**Claude Code skill** in the General section of the settings, and Lex
+installs a skill, `lex-panes`, in `~/.claude/skills` (or the `skills` of
+the directory `CLAUDE_CONFIG_DIR` names): Claude Code in any pane then
+knows `lex list`, `send` and `capture`, and takes up "file a sub-issue and
+send it to the pane on the right" as you would. A Claude Code session
+that started before may need a restart to see it. Lex writes the skill again as it starts, so
+that it follows Lex's updates, and removes it when the setting is turned
+off; a `lex-panes` skill of your own there stays as it is. The skill is
+[agents/lex-panes/SKILL.md](../agents/lex-panes/SKILL.md): another agent
+learns `lex` from it too, or from `lex help`.
+
+The `lex` of the panes runs Lex as its command line only: `lex` alone or
+`lex --version` prints the usage rather than open a window, so that an
+agent trying it learns the commands. After upgrading from a Lex before
+this, run **Quit and End All Sessions** once for that `lex`.
+
+## Agents handing each other work
 
 So one agent can hand another work, as in this loop: Claude Code plans in
 the left pane, and has Codex review the plan in the right one.

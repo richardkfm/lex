@@ -92,6 +92,11 @@ type settings struct {
 	// OhMyPosh styles the prompt of new panes' shells with Oh My Posh, in
 	// Lex's theme, after the shells' own configuration (prompt.go).
 	OhMyPosh bool `json:"ohMyPosh,omitempty"`
+
+	// AgentSkill installs a Claude Code skill that teaches agents in the
+	// panes Lex's command line, lex list, send and capture
+	// (agentskill.go).
+	AgentSkill bool `json:"agentSkill,omitempty"`
 }
 
 const (
