@@ -87,26 +87,35 @@ func removeAgentSkill(dir string) error {
 	return nil
 }
 
-// agentSkillMu keeps one install or removal at a time, and agentSkillOn
-// is what the last switch asked for: the settings switch it from the UI,
-// and the work runs after it, so that turning it on and off quickly
-// leaves the skill as the switch was last.
+// agentGuide is what Lex writes to teach an agent its command line, as a
+// switch in the settings asks: the Claude Code skill, or the Codex part of
+// AGENTS.md (agentcodex.go). Its work runs away from the UI, one install
+// or removal at a time, after what the switch asked for last, so that
+// turning it on and off quickly leaves it as the switch was last.
+type agentGuide struct {
+	what  string // in messages: "the skill"
+	apply func(on bool) error
+
+	mu sync.Mutex
+	on atomic.Bool
+}
+
 var (
-	agentSkillMu sync.Mutex
-	agentSkillOn atomic.Bool
+	claudeGuide = &agentGuide{what: "the skill", apply: syncAgentSkill}
+	codexGuide  = &agentGuide{what: "the Codex instructions", apply: syncCodexBlock}
 )
 
-// switchAgentSkill installs the skill, or removes it, as on says, away
-// from the UI, and then calls done with why it could not, or "".
-func switchAgentSkill(on bool, done func(msg string)) {
-	agentSkillOn.Store(on)
+// switchTo installs the guide, or removes it, as on says, and then calls
+// done with why it could not, or "".
+func (g *agentGuide) switchTo(on bool, done func(msg string)) {
+	g.on.Store(on)
 	go func() {
-		agentSkillMu.Lock()
-		defer agentSkillMu.Unlock()
-		on := agentSkillOn.Load()
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		on := g.on.Load()
 		msg := ""
-		if err := syncAgentSkill(on); err != nil {
-			msg = "Lex could not " + map[bool]string{true: "install", false: "remove"}[on] + " the skill: " + err.Error()
+		if err := g.apply(on); err != nil {
+			msg = "Lex could not " + map[bool]string{true: "install", false: "remove"}[on] + " " + g.what + ": " + err.Error()
 		}
 		done(msg)
 	}()
@@ -124,15 +133,18 @@ func syncAgentSkill(on bool) error {
 	return removeAgentSkill(dir)
 }
 
-// refreshAgentSkill writes the skill again as Lex starts, when the
-// setting is on, so that an update of Lex updates it too.
-func refreshAgentSkill() {
-	if !prefs.AgentSkill {
-		return
-	}
-	switchAgentSkill(true, func(msg string) {
+// refreshAgentGuides writes the guides the settings turned on again as
+// Lex starts, so that an update of Lex updates them too.
+func refreshAgentGuides() {
+	logErr := func(msg string) {
 		if msg != "" {
 			log.Print(msg)
 		}
-	})
+	}
+	if prefs.AgentSkill {
+		claudeGuide.switchTo(true, logErr)
+	}
+	if prefs.CodexAgents {
+		codexGuide.switchTo(true, logErr)
+	}
 }

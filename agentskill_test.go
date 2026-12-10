@@ -137,7 +137,7 @@ func TestAgentSkillSetting(t *testing.T) {
 
 // TestSwitchAgentSkill turns the skill on and off at once, many times:
 // the skill ends as the last switch was.
-func TestSwitchAgentSkill(t *testing.T) {
+func TestSwitchAgentGuide(t *testing.T) {
 	claude := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", claude)
 	path := filepath.Join(claude, "skills", "lex-panes", "SKILL.md")
@@ -145,7 +145,7 @@ func TestSwitchAgentSkill(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range 20 {
 			wg.Add(1)
-			switchAgentSkill((i%2 == 1) == last, func(string) { wg.Done() })
+			claudeGuide.switchTo((i%2 == 1) == last, func(string) { wg.Done() })
 		}
 		wg.Wait()
 		if _, err := os.Stat(path); (err == nil) != last {
