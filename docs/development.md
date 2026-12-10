@@ -33,10 +33,10 @@ panes' shells, and with the Oh My Posh prompt on,
 `prompt/`, the theme and the files that start the shells with it. That is `~/Library/Application
 Support/Lex` on macOS, `%AppData%\Lex` on Windows and `~/.config/Lex` on
 Linux, and `Lex Dev` for `mygo dev`'s, so that developing never touches the
-sessions of the app you use. `LEX_DIR` names another directory, and so does
-GoRex's `GOREX_DIR`. The sessions outlive the app, but not a rebuild: a
-development build replaces a server that an older build started, ending
-its sessions, which then start again in the same directories.
+sessions of the app you use. `LEX_DIR` names another directory. The
+sessions outlive the app, but not a rebuild: a development build replaces
+a server that an older build started, ending its sessions, which then start
+again in the same directories.
 
 ## Windows
 

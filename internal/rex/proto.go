@@ -140,13 +140,10 @@ type Attach struct {
 }
 
 // Dir returns the directory of the server's socket, log and state:
-// LEX_DIR, or GOREX_DIR, as GoRex named it, or Lex in the user's
-// configuration directory.
+// LEX_DIR, or Lex in the user's configuration directory.
 func Dir() string {
-	for _, k := range []string{"LEX_DIR", "GOREX_DIR"} {
-		if d := os.Getenv(k); d != "" {
-			return d
-		}
+	if d := os.Getenv("LEX_DIR"); d != "" {
+		return d
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {

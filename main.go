@@ -45,14 +45,9 @@ func main() {
 	}
 	// The state of the sessions lives in the app's data directory, which
 	// the server it starts takes from LEX_DIR: "Lex", or "Lex Dev" under
-	// mygo dev, which keeps the installed app's sessions apart. GoRex's
-	// GOREX_DIR still names another.
+	// mygo dev, which keeps the installed app's sessions apart.
 	if os.Getenv("LEX_DIR") == "" {
-		dir := os.Getenv("GOREX_DIR")
-		if dir == "" {
-			dir, _ = mygo.App.Path(mygo.PathUserData)
-		}
-		if dir != "" {
+		if dir, _ := mygo.App.Path(mygo.PathUserData); dir != "" {
 			os.Setenv("LEX_DIR", dir)
 		}
 	}
