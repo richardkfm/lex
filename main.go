@@ -41,10 +41,11 @@ func main() {
 		}
 		return
 	}
-	// list, send, send-key and capture address panes (internal/cli).
-	if len(os.Args) > 1 && cli.Is(os.Args[1]) {
+	// list, send, send-key and capture address panes (internal/cli); help
+	// prints their usage, as lex in a pane does for anything else.
+	if cli.Handles(os.Args[1:]) {
 		cliConsole()
-		os.Exit(cli.Run(os.Args[1], os.Args[2:]))
+		os.Exit(cli.Main(os.Args[1:]))
 	}
 	// The state of the sessions lives in the app's data directory, which
 	// the server it starts takes from LEX_DIR: "Lex", or "Lex Dev" under
@@ -58,6 +59,7 @@ func main() {
 	registerAppImage()
 	registerFonts()
 	loadSettings()
+	refreshAgentSkill()
 	a := &App{}
 	if menuBar {
 		mygo.App.SetMenu(a.menu())

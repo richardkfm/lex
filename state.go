@@ -181,6 +181,10 @@ type App struct {
 	// ompPath is where the settings found oh-my-posh, once ompAsked.
 	ompPath  string
 	ompAsked bool
+
+	// skillErr is why the settings could not install or remove the
+	// Claude Code skill, the last time they tried.
+	skillErr string
 }
 
 func (a *App) id() int {

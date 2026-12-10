@@ -1,0 +1,3 @@
+# The skill Lex installs for Claude Code is embedded as it is in git:
+# LF on every checkout, Windows' too.
+agents/** text eol=lf

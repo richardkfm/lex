@@ -11,7 +11,7 @@
 //	lex-server check      loads the library and makes a terminal: what Lex
 //	                      runs once it put the server on a machine
 //	lex-server list …     the command line of the panes (internal/cli), as
-//	                      "lex" in the panes it runs
+//	                      "lex" in the panes it runs; help prints its usage
 package main
 
 import (
@@ -49,9 +49,9 @@ func main() {
 			}
 			return
 		}
-		if cli.Is(os.Args[1]) {
-			os.Exit(cli.Run(os.Args[1], os.Args[2:]))
-		}
+	}
+	if cli.Handles(os.Args[1:]) {
+		os.Exit(cli.Main(os.Args[1:]))
 	}
 	fmt.Fprintln(os.Stderr, "usage: lex-server -server | bridge | check | list | send | send-key | capture")
 	os.Exit(2)

@@ -13,6 +13,11 @@ import (
 // writes as it starts and puts first on its sessions' PATH. Outside Lex's
 // panes nothing changes: on Linux, /usr/bin/lex stays flex's.
 
+// CLIEnv is set by the "lex" command for Lex, which then runs only as the
+// command line (internal/cli) and never opens a window: "lex" alone, or
+// with a word it does not know, prints the usage.
+const CLIEnv = "LEX_CLI"
+
 // shimDir is the directory of the "lex" command of the sessions' shells.
 func shimDir() string { return filepath.Join(Dir(), "bin") }
 
@@ -44,11 +49,15 @@ func shimScript(bin string) (name, body string, mode os.FileMode) {
 	if runtime.GOOS == "windows" {
 		return "lex.cmd", "@echo off\r\n" +
 			"rem Lex's command line, for the shells of Lex's panes.\r\n" +
+			"setlocal\r\n" +
+			"set " + CLIEnv + "=1\r\n" +
 			"start \"\" /b /wait \"" + bin + "\" %*\r\n" +
 			"exit /b %errorlevel%\r\n", 0o644
 	}
 	return "lex", "#!/bin/sh\n" +
 		"# Lex's command line, for the shells of Lex's panes.\n" +
+		CLIEnv + "=1\n" +
+		"export " + CLIEnv + "\n" +
 		"exec " + shQuote(bin) + " \"$@\"\n", 0o755
 }
 

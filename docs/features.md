@@ -131,6 +131,8 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
 - **Addressable panes**, as Rex has them: a command in one pane, or a
   script or an agent such as Claude Code, lists the panes, types into
   one, presses keys in it and reads what it shows ([Addressable panes](addressable-panes.md)).
+  On asking, Lex installs a Claude Code skill that teaches them to Claude
+  Code in the panes, and `lex` alone prints the usage.
 
 ## Shortcuts
 

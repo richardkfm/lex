@@ -40,6 +40,7 @@ var cliCommands = map[string]func(c *rex.Client, args []string, out io.Writer) e
 }
 
 const cliUsage = `Usage:
+  lex help                                        this text
   lex list [--json]                               the panes, with their IDs
   lex send <pane> [--enter] [--paste] [text…]     type text into a pane (no text: stdin)
   lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
@@ -55,8 +56,9 @@ these arguments ($LEX_BIN in a pane).
                             the pane running that program, as list shows it;
                             the nearest one to this pane when more do
   0f6273a5b840, 0f62        an ID from list, or the start of one
-send --enter presses Enter after the text; --paste sends it as a paste, so
-that a program as Claude Code or Codex takes its lines as one message.
+send --enter presses Enter after the text, without the newline that ends
+text from stdin; --paste sends it as a paste, so that a program as Claude
+Code or Codex takes its lines as one message.
 capture prints the pane's last lines, as many as it is high, or N, or all
 of them with the scrollback; a full-screen program's screen has none.
 `
@@ -75,6 +77,47 @@ func tildePath(p string) string {
 
 // Is tells whether name is a command of the command line.
 func Is(name string) bool { return cliCommands[name] != nil }
+
+// IsHelp tells whether arg asks for the command line's usage: help, -h
+// or --help.
+func IsHelp(arg string) bool {
+	switch arg {
+	case "help", "-h", "--help", "-help":
+		return true
+	}
+	return false
+}
+
+// Handles tells whether Lex's arguments args are for the command line: a
+// command, or a request for help. With LEX_CLI set, as the panes' "lex"
+// command sets it (rex.CLIEnv), all of them are, so that lex in a pane
+// prints the usage rather than open a window, as bare or with a word it
+// does not know; an agent trying "lex" or "lex --version" learns the
+// commands.
+func Handles(args []string) bool {
+	return os.Getenv(rex.CLIEnv) != "" || len(args) > 0 && (Is(args[0]) || IsHelp(args[0]))
+}
+
+// Main runs the command line for the arguments Handles took, and returns
+// the exit code.
+func Main(args []string) int {
+	if len(args) > 0 && Is(args[0]) {
+		return Run(args[0], args[1:])
+	}
+	return usage(args, os.Stdout, os.Stderr)
+}
+
+// usage prints the usage for arguments that name no command: on standard
+// output for none or a request for help, and on standard error, after
+// what it does not know, for others.
+func usage(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || IsHelp(args[0]) {
+		fmt.Fprint(stdout, cliUsage)
+		return 0
+	}
+	fmt.Fprintf(stderr, "Lex: no command %q\n\n%s", args[0], cliUsage)
+	return 2
+}
 
 // Run runs a command of the command line and returns the exit code.
 func Run(name string, args []string) int {
@@ -265,6 +308,10 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 		text = []byte(strings.Join(rest[1:], " "))
 	} else if text, err = io.ReadAll(os.Stdin); err != nil {
 		return err
+	} else if flags["enter"] != "" {
+		// The newline that ends what echo or a heredoc gives would be
+		// an Enter before --enter's.
+		text = trimNewline(text)
 	}
 	if len(text) > 0 {
 		if err := c.Send(ref, text, flags["paste"] != ""); err != nil {
@@ -281,6 +328,17 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 		return c.Send(ref, []byte("\r"), false)
 	}
 	return nil
+}
+
+// trimNewline returns text without the one newline that ends it, if any.
+func trimNewline(text []byte) []byte {
+	if n := len(text); n > 0 && text[n-1] == '\n' {
+		text = text[:n-1]
+		if n := len(text); n > 0 && text[n-1] == '\r' {
+			text = text[:n-1]
+		}
+	}
+	return text
 }
 
 // enterDelay is how long send --enter waits between the text and Enter.

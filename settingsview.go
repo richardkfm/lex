@@ -94,6 +94,8 @@ func (a *App) settingsPanel() {
 			a.toggleRow("Done notifications", "When a long command finishes in the background",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
 			a.separator()
+			a.agentSkillSettings()
+			a.separator()
 			a.about()
 		default:
 			a.themeSettings()
@@ -105,6 +107,23 @@ func (a *App) settingsPanel() {
 	})
 	a.separator()
 	ui.Text("Saved in "+tildePath(settingsPath())).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), a.faintColor())
+}
+
+// agentSkillSettings draws the switch of the Claude Code skill, and why
+// Lex could not install or remove it.
+func (a *App) agentSkillSettings() {
+	where := "~/.claude/skills/lex-panes"
+	if dir, err := agentSkillDir(); err == nil {
+		where = tildePath(dir)
+	}
+	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to list them and send to one with lex, as \"send it to the pane on the right\" asks. Lex installs it in "+where+", and removes it when off.",
+		func() bool { return prefs.AgentSkill }, func() {
+			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
+			switchAgentSkill(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
+		})
+	ui.Show(func() bool { a.watch(); return a.skillErr != "" }, func() {
+		ui.Text(func() string { a.watch(); return a.skillErr }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
+	})
 }
 
 // repoURL is where Lex's code, issues and releases are.

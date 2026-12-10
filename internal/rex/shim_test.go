@@ -34,7 +34,8 @@ func TestWithShimPath(t *testing.T) {
 func TestShim(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		name, body, _ := shimScript(`C:\Program Files\Lex\Lex.exe`)
-		if name != "lex.cmd" || !strings.Contains(body, `start "" /b /wait "C:\Program Files\Lex\Lex.exe" %*`) {
+		if name != "lex.cmd" || !strings.Contains(body, "setlocal\r\nset LEX_CLI=1\r\n") ||
+			!strings.Contains(body, `start "" /b /wait "C:\Program Files\Lex\Lex.exe" %*`) {
 			t.Errorf("%s:\n%s", name, body)
 		}
 		return
@@ -45,7 +46,7 @@ func TestShim(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := filepath.Join(odd, "Lex")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\nexit 3\n"), 0o755); err != nil {
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '<%s>' \"$LEX_CLI\"\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(base, "bin")
@@ -57,7 +58,7 @@ func TestShim(t *testing.T) {
 	}
 	cmd := exec.Command(filepath.Join(dir, "lex"), "list", "two words", "it's")
 	out, err := cmd.Output()
-	if string(out) != "[list][two words][it's]" {
+	if string(out) != "<1>[list][two words][it's]" {
 		t.Errorf("output %q", out)
 	}
 	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 {
