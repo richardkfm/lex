@@ -99,11 +99,11 @@ Windows installer, the Linux packages and the AppImage on Ubuntu, and the
 macOS disk image on a macOS runner (Apple Silicon, signed ad hoc), at the
 tag's version, and uploads them with `SHA256SUMS` to the tag's release,
 with the server for arm64 machines, which Lex downloads from there.
-macOS builds on its own: when its tests or build fail, the release goes
-out without the disk image, with a warning in the run. When the tag has no
-release yet, it makes a draft: review it and publish it. Builds without a
-tag, such as pull requests and local builds, take `version` from
-`mygo.json`, so bump it now and then to keep it near the releases. The same
+When the tests or a build fail on any of the three, nothing is uploaded.
+When the tag has no release yet, it makes a draft: review it and publish
+it. Builds without a tag, such as pull requests and local builds, take
+`version` from `mygo.json`, so bump it now and then to keep it near the
+releases. The same
 build runs for every pull request, and its packages are kept as an artifact
 of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
 

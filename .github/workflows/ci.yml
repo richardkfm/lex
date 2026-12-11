@@ -5,9 +5,8 @@ name: CI
 # session server Lex puts on other machines (tools/remoteserver). The
 # release workflow calls it with release: true, which builds them at the
 # tag's version and uploads them to the tag's release, with the server
-# for arm64 machines that Lex downloads from there. macOS's tests and
-# build run on their own, and a release goes out without the disk image
-# when they fail.
+# for arm64 machines that Lex downloads from there. A release goes out
+# only when the tests and builds pass on all three.
 
 on:
   push:
@@ -67,8 +66,8 @@ jobs:
             exit 1
           fi
 
-  # On its own, so that a failure on macOS holds up neither the Windows
-  # and Linux builds nor their release.
+  # A job of its own, for the macOS build to wait on; a failure here holds
+  # up the release as one on Windows or Linux does.
   test-macos:
     name: Test (macos-latest)
     runs-on: macos-latest # Apple Silicon
@@ -229,12 +228,12 @@ jobs:
           if-no-files-found: error
 
   # Collects the packages of both builds, writes their checksums and
-  # uploads them to the tag's release. It waits for macOS, and goes on
-  # without it when its tests or build failed.
+  # uploads them to the tag's release. It runs only when both builds, and
+  # so the tests on all three systems, passed.
   release:
     name: Upload to the release
     needs: [build, build-macos]
-    if: always() && inputs.release && needs.build.result == 'success'
+    if: inputs.release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -243,7 +242,6 @@ jobs:
           name: lex-packages
           path: dist/
       - uses: actions/download-artifact@v8
-        if: needs.build-macos.result == 'success'
         with:
           name: lex-macos
           path: dist/
@@ -252,9 +250,6 @@ jobs:
         with:
           name: lex-remote-arm64
           path: dist/
-      - name: Without macOS
-        if: needs.build-macos.result != 'success'
-        run: echo "::warning::The macOS tests or build failed, so this release has no disk image for macOS"
       - name: Write the checksums
         run: |
           (cd dist && sha256sum * > SHA256SUMS)
