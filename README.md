@@ -30,7 +30,8 @@ Lex and `lex send` are real; the two sessions are staged.*
 - **Addressable panes**: `lex list`, `send`, `send-key` and `capture` let
   a script or an agent drive a pane, named by its ID, by where it is
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…), and a
-  Claude Code skill, on asking, teaches them to Claude Code in the panes.
+  Claude Code skill and Codex instructions, on asking, teach them to the
+  agents in the panes.
 - **Command palette** (Ctrl+Shift+P) for every command and every pane.
 - **Six themes**, a background pattern or image behind translucent panes,
   motion on asking, animation panes, an Oh My Posh prompt, pane tints for

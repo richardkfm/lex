@@ -50,19 +50,26 @@ Code or Codex take a prompt of several lines as one message, and
 and drops the newline that ends text from stdin, as a heredoc's.
 `list --json` and `capture --json` give everything as JSON, for scripts.
 
-## Claude Code
+## Claude Code and Codex
 
-An agent knows nothing of `lex` until something tells it. Turn on
-**Claude Code skill** in the General section of the settings, and Lex
-installs a skill, `lex-panes`, in `~/.claude/skills` (or the `skills` of
-the directory `CLAUDE_CONFIG_DIR` names): Claude Code in any pane then
-knows `lex list`, `send` and `capture`, and takes up "file a sub-issue and
-send it to the pane on the right" as you would. A Claude Code session
-that started before may need a restart to see it. Lex writes the skill again as it starts, so
-that it follows Lex's updates, and removes it when the setting is turned
-off; a `lex-panes` skill of your own there stays as it is. The skill is
-[agents/lex-panes/SKILL.md](../agents/lex-panes/SKILL.md): another agent
-learns `lex` from it too, or from `lex help`.
+An agent knows nothing of `lex` until something tells it. Two switches in
+the General section of the settings tell Claude Code and Codex, so that
+they take up "file a sub-issue and send it to the pane on the right" as
+you would. Lex writes what they read again as it starts, so that it
+follows Lex's updates, and removes it when the switch is turned off. An
+agent session that started before may need a restart to see it.
+
+- **Claude Code skill** installs a skill, `lex-panes`, in
+  `~/.claude/skills` (or the `skills` of the directory `CLAUDE_CONFIG_DIR`
+  names): [agents/lex-panes/SKILL.md](../agents/lex-panes/SKILL.md). A
+  `lex-panes` skill of your own there stays as it is.
+- **Codex instructions** adds a part to Codex's `AGENTS.md`, in `~/.codex`
+  or `CODEX_HOME`, which Codex reads in every session:
+  [agents/codex/AGENTS.md](../agents/codex/AGENTS.md), between two
+  comments that mark it as Lex's. The rest of the file stays as it is, and
+  a link stays a link; a file that held only Lex's part goes with it.
+
+Another agent learns `lex` from these files too, or from `lex help`.
 
 The `lex` of the panes runs Lex as its command line only: `lex` alone or
 `lex --version` prints the usage rather than open a window, so that an

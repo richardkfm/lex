@@ -59,7 +59,7 @@ func main() {
 	registerAppImage()
 	registerFonts()
 	loadSettings()
-	refreshAgentSkill()
+	refreshAgentGuides()
 	a := &App{}
 	if menuBar {
 		mygo.App.SetMenu(a.menu())

@@ -185,6 +185,8 @@ type App struct {
 	// skillErr is why the settings could not install or remove the
 	// Claude Code skill, the last time they tried.
 	skillErr string
+	// codexErr is the same for Codex's AGENTS.md.
+	codexErr string
 }
 
 func (a *App) id() int {

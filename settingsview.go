@@ -94,7 +94,7 @@ func (a *App) settingsPanel() {
 			a.toggleRow("Done notifications", "When a long command finishes in the background",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
 			a.separator()
-			a.agentSkillSettings()
+			a.agentSettings()
 			a.separator()
 			a.about()
 		default:
@@ -109,9 +109,9 @@ func (a *App) settingsPanel() {
 	ui.Text("Saved in "+tildePath(settingsPath())).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), a.faintColor())
 }
 
-// agentSkillSettings draws the switch of the Claude Code skill, and why
-// Lex could not install or remove it.
-func (a *App) agentSkillSettings() {
+// agentSettings draws the switches of the Claude Code skill and of
+// the Codex instructions, and why Lex could not install or remove one.
+func (a *App) agentSettings() {
 	where := "~/.claude/skills/lex-panes"
 	if dir, err := agentSkillDir(); err == nil {
 		where = tildePath(dir)
@@ -119,10 +119,26 @@ func (a *App) agentSkillSettings() {
 	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to list them and send to one with lex, as \"send it to the pane on the right\" asks. Lex installs it in "+where+", and removes it when off.",
 		func() bool { return prefs.AgentSkill }, func() {
 			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
-			switchAgentSkill(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
+			claudeGuide.switchTo(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
 		})
-	ui.Show(func() bool { a.watch(); return a.skillErr != "" }, func() {
-		ui.Text(func() string { a.watch(); return a.skillErr }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
+	a.agentGuideError(&a.skillErr)
+	agents := "~/.codex/AGENTS.md"
+	if path, err := codexAgentsPath(); err == nil {
+		agents = tildePath(path)
+	}
+	a.toggleRow("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",
+		func() bool { return prefs.CodexAgents }, func() {
+			a.changeSettings(func(s *settings) { s.CodexAgents = !s.CodexAgents })
+			codexGuide.switchTo(prefs.CodexAgents, func(msg string) { a.update(func() { a.codexErr = msg }) })
+		})
+	a.agentGuideError(&a.codexErr)
+}
+
+// agentGuideError shows why Lex could not install or remove a guide for
+// an agent, while it could not.
+func (a *App) agentGuideError(msg *string) {
+	ui.Show(func() bool { a.watch(); return *msg != "" }, func() {
+		ui.Text(func() string { a.watch(); return *msg }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
 	})
 }
 
