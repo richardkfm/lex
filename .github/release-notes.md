@@ -1,21 +1,22 @@
-## What's new in 0.10.0
+## What's new in 0.11.0
 
-**Remote sessions.** A tab can now run on another Linux machine over ssh. Lex puts its session
-server there, under your home directory, without root or an open port. The shells keep running
-when the link drops, as when the laptop sleeps or the Wi-Fi changes, and when it comes back the panes
-reattach with their screens as they are, full-screen programs included. Run **New Tab on Host…** from
-the command palette. [How it works](https://github.com/richardkfm/lex/blob/main/docs/remote.md).
+**Agents that know Lex's panes.** Ask Claude Code or Codex in one pane to "file a sub-issue and send
+it to the pane on the right", and it now knows how. Two switches in Settings ▸ General teach them
+Lex's `lex` command, which lists the panes, types into one and reads what it shows. Both are off until
+you turn them on. [How it works](https://github.com/richardkfm/lex/blob/main/docs/addressable-panes.md#claude-code-and-codex).
 
-- **A steady link**: Lex pings the machine every 10 seconds, notices a dead link within 30, and
-  reconnects on its own, sooner than ssh would.
-- **Passwords and codes in the tab**: when ssh asks for a password, a code or whether to trust a
-  host key, the question shows in the tab. After a password login, Lex offers to use a key from then on.
-- **Saved machines** in Settings ▸ Machines, each with a label, a color for its panes, a start
-  directory, and an option to open it at launch.
-- The server for x86-64 machines is in every package. The one for arm64 machines is downloaded
-  from this release the first time it is needed, or taken from a file you choose.
+- **Claude Code skill** installs a skill, `lex-panes`, in `~/.claude/skills`. A skill of your own by
+  that name is left alone.
+- **Codex instructions** adds a marked section to `~/.codex/AGENTS.md`. The rest of the file stays as
+  it is, and turning the switch off takes the section out again.
+- Lex updates both as it starts, so they follow new versions of Lex. An agent session that was
+  already running may need a restart to see them.
+- `lex` alone, `lex help` or `lex --help` in a pane now prints the usage instead of opening a Lex
+  window, so an agent that tries it learns the commands.
+- `lex send --enter` no longer presses Enter twice when the text comes from a heredoc or `echo`.
 
-Also: Settings ▸ General shows Lex's version and a link to this repository.
+After upgrading, run **Quit and End All Sessions** from the command palette (Ctrl+Shift+P) once, so
+that the panes get the new `lex`.
 
 ## Install
 
