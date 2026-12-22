@@ -35,6 +35,9 @@ type hostConn struct {
 	client *rex.Client
 	hello  rex.Hello
 	online bool
+	// ready tells that the server said what it is and which sessions it
+	// has, which a link lost at once may keep it from: panes wait for it.
+	ready bool
 	// status is the link's, as it last said.
 	status remote.Status
 	// err is what keeps the app from using the host's server, as its
@@ -62,7 +65,7 @@ type hostConn struct {
 }
 
 // usable tells whether the host's server can take requests.
-func (hc *hostConn) usable() bool { return hc.client != nil && hc.online && hc.err == "" }
+func (hc *hostConn) usable() bool { return hc.client != nil && hc.online && hc.ready && hc.err == "" }
 
 // remoteServers is the directory of the servers Lex puts on other
 // machines: among the app's resources, or $LEX_REMOTE_SERVERS.
@@ -149,7 +152,10 @@ func (a *App) connectHost(hc *hostConn, link *remote.Link) {
 		})
 		if err == nil {
 			hello, herr := c.Hello()
-			infos, _ := c.List()
+			var infos []rex.SessionInfo
+			if herr == nil {
+				infos, herr = c.List()
+			}
 			a.update(func() { a.hostReady(hc, link, c, hello, herr, infos) })
 			return
 		}
@@ -174,7 +180,28 @@ func (a *App) hostReady(hc *hostConn, link *remote.Link, c *rex.Client, hello re
 		c.Close() // disconnected meanwhile
 		return
 	}
-	hc.client, hc.online = c, true
+	hc.client, hc.online = c, c.Online()
+	go a.pollHost(hc, c)
+	if connectionLost(herr) {
+		// It connects again: hostBack goes on then, unless it did before
+		// this ran.
+		if hc.online {
+			a.hostBack(hc)
+		}
+		a.touch()
+		return
+	}
+	a.hostSessions(hc, hello, herr, infos)
+}
+
+// connectionLost tells an error of the link from one of the server's.
+func connectionLost(err error) bool {
+	return errors.Is(err, rex.ErrLost) || errors.Is(err, rex.ErrOffline)
+}
+
+// hostSessions takes what the host's server first said.
+func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []rex.SessionInfo) {
+	hc.ready = herr == nil
 	hc.live = map[string]rex.SessionInfo{}
 	for _, in := range infos {
 		if !in.Exited {
@@ -207,7 +234,6 @@ func (a *App) hostReady(hc *hostConn, link *remote.Link, c *rex.Client, hello re
 		t.setFocus(p)
 		a.tabs = append(a.tabs, t)
 	}
-	go a.pollHost(hc, c)
 	a.changed()
 }
 
@@ -233,8 +259,16 @@ func (a *App) hostBack(hc *hostConn) {
 	}
 	go func() {
 		hello, err := c.Hello()
+		var infos []rex.SessionInfo
+		if err == nil {
+			infos, err = c.List()
+		}
 		a.update(func() {
-			if a.hosts[hc.name] != hc || hc.client != c {
+			if a.hosts[hc.name] != hc || hc.client != c || connectionLost(err) {
+				return // or lost again: this runs again as it is back
+			}
+			if !hc.ready {
+				a.hostSessions(hc, hello, err, infos)
 				return
 			}
 			a.takeHello(hc, hello, err)
@@ -600,7 +634,9 @@ type recentFile struct {
 func hostsFile() recentFile {
 	var f recentFile
 	if b, err := os.ReadFile(recentPath()); err == nil {
-		json.Unmarshal(b, &f)
+		if err := json.Unmarshal(b, &f); err != nil {
+			keepDamaged(recentPath(), b, err)
+		}
 	}
 	return f
 }
@@ -609,7 +645,7 @@ func (f recentFile) keyed(name string) bool { return slices.Contains(f.Keyed, na
 
 func (f recentFile) save() {
 	b, _ := json.MarshalIndent(f, "", "  ")
-	if err := os.WriteFile(recentPath(), append(b, '\n'), 0o600); err != nil {
+	if err := replaceFile(recentPath(), append(b, '\n'), 0o600); err != nil {
 		log.Printf("hosts: %v", err)
 	}
 }

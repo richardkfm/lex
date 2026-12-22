@@ -291,6 +291,15 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		},
 		OnExit: func(int) {
 			update(func() {
+				if p.stream.Lost() {
+					// The server ended, not the program: the pane stays,
+					// with what it showed, under a notice that says so.
+					if !p.closed && !a.quitting {
+						a.err = lostServer
+						a.touch()
+					}
+					return
+				}
 				if !p.closed && !a.quitting {
 					a.closePane(p)
 				}
@@ -936,6 +945,8 @@ func sortedInfos(m map[string]rex.SessionInfo) []rex.SessionInfo {
 	return out
 }
 
+const lostServer = "Lost the connection to the session server. Open Lex again to start new shells in these panes."
+
 // poll asks the server what runs in each session, every half second,
 // until the window closes.
 func (a *App) poll(win *mygo.Window, client *rex.Client) {
@@ -946,7 +957,7 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 		case <-client.Closed():
 			win.Update(func() {
 				if !a.quitting {
-					a.err = "Lost the connection to the session server."
+					a.err = lostServer
 					a.touch()
 				}
 			})

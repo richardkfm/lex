@@ -328,6 +328,7 @@ func (a *App) restartFocused() {
 	if t.Zoom == old {
 		t.Zoom = p
 	}
+	t.recent = slices.DeleteFunc(t.recent, func(q *Pane) bool { return q == old })
 	t.Focus = nil
 	t.setFocus(p)
 	a.focusReq = p

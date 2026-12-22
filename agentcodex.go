@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,7 +123,7 @@ func installCodexBlock(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return writeKeepingMode(path, text)
+	return replaceFile(path, []byte(text), 0o644)
 }
 
 // removeCodexBlock takes Lex's part out of the AGENTS.md at path, and
@@ -142,22 +143,32 @@ func removeCodexBlock(path string) error {
 	if strings.TrimSpace(text) == "" {
 		return os.Remove(path)
 	}
-	return writeKeepingMode(path, text)
+	return replaceFile(path, []byte(text), 0o644)
 }
 
-// writeKeepingMode replaces the file at path with text, at once, with the
-// permissions it had. A link stays a link, as dotfiles keep AGENTS.md:
-// the file it leads to changes.
-func writeKeepingMode(path, text string) error {
+// replaceFile replaces the file at path with b, at once, so that a write
+// cut short leaves the one it was, with the permissions it had, or mode for
+// a new one. A link stays a link, as dotfiles keep AGENTS.md:
+// the file it leads to changes, or is made.
+func replaceFile(path string, b []byte, mode os.FileMode) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
+	} else if to, err := os.Readlink(path); err == nil {
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(path), to)
+		}
+		path = to
 	}
-	mode := os.FileMode(0o644)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
 	}
 	tmp := path + ".lex.tmp"
-	if err := os.WriteFile(tmp, []byte(text), mode); err != nil {
+	err := os.WriteFile(tmp, b, mode)
+	if err == nil {
+		err = os.Chmod(tmp, mode) // which the umask took from
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -165,6 +176,15 @@ func writeKeepingMode(path, text string) error {
 		return err
 	}
 	return nil
+}
+
+// keepDamaged keeps a copy of a file of Lex's that is not the JSON it
+// should be, which the next change would replace.
+func keepDamaged(path string, b []byte, err error) {
+	log.Printf("%s is damaged, a copy is in %s.bad: %v", path, filepath.Base(path), err)
+	if err := os.WriteFile(path+".bad", b, 0o600); err != nil {
+		log.Print(err)
+	}
 }
 
 // syncCodexBlock installs Lex's part of AGENTS.md, or takes it out, as on

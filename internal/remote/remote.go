@@ -250,11 +250,10 @@ func (l *Link) Reconnect() {
 	l.mu.Lock()
 	cmd := l.cmd
 	l.mu.Unlock()
+	l.Retry() // no wait before the next try
 	if cmd != nil {
-		cmd.stop()
-		return
+		go cmd.stop()
 	}
-	l.Retry()
 }
 
 // Close ends the link; the machine's sessions go on.
@@ -301,6 +300,10 @@ func (l *Link) startTry() bool {
 func (l *Link) run() {
 	defer close(l.exited)
 	wait := minWait
+	// atOnce has the link try again without waiting when it is lost: once,
+	// until it stayed up again, as one that ends as soon as it is up would
+	// be tried without end.
+	atOnce := true
 	for {
 		interactive := l.startTry()
 		l.set(Status{State: Connecting, Err: l.Status().Err, Interactive: interactive}, nil, nil)
@@ -345,8 +348,21 @@ func (l *Link) run() {
 		l.status.Err = err
 		l.mu.Unlock()
 		if time.Since(up) > healthy {
-			wait = minWait
+			wait, atOnce = minWait, true
 		}
+		if atOnce {
+			atOnce = false
+			select {
+			case <-l.retry: // done with that
+			default:
+			}
+			continue
+		}
+		l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
+		if !l.pause(wait) {
+			return
+		}
+		wait = min(wait*2, maxWait)
 	}
 }
 

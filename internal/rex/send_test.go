@@ -4,6 +4,8 @@ package rex
 
 import (
 	"bytes"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -216,5 +218,108 @@ func TestPipelineProgram(t *testing.T) {
 	c.Send(in.ID, []byte("echo hi | sleep 20\r"), false)
 	if !eventually(5*time.Second, func() bool { return infoOf(c, in.ID).Program == "sleep" }) {
 		t.Errorf("%+v", infoOf(c, in.ID))
+	}
+}
+
+// conns dials the server and keeps the connections, for a test to cut.
+type conns struct {
+	mu  sync.Mutex
+	all []net.Conn
+}
+
+func (cs *conns) dial() (net.Conn, error) {
+	c, err := localDial()
+	if err == nil {
+		cs.mu.Lock()
+		cs.all = append(cs.all, c)
+		cs.mu.Unlock()
+	}
+	return c, err
+}
+
+func (cs *conns) cut(from int) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	for _, c := range cs.all[from:] {
+		c.Close()
+	}
+}
+
+// TestStreamCut: a stream whose connection ends goes on while its session
+// lives, and tells when the server is what it lost.
+func TestStreamCut(t *testing.T) {
+	c := sendServer(t)
+	id := shSession(t, c, `while read l; do echo "got<$l>"; done`)
+	var cs conns
+	cl, err := ConnectWith(Options{Dial: cs.dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := cl.Stream(id, 100, 40)
+	s.Resize(100, 40)
+	out := readAll(s)
+	c.Send(id, []byte("one\r"), false)
+	out.waitFor(t, 0, "got<one>")
+	cs.cut(1) // the stream's only
+	c.Send(id, []byte("two\r"), false)
+	out.waitFor(t, 0, "got<two>")
+	if s.Lost() {
+		t.Error("lost, with the server there")
+	}
+	cs.cut(0)
+	if !eventually(5*time.Second, s.Lost) {
+		t.Error("not lost, with the server gone")
+	}
+
+	// One whose session ended is not lost.
+	s2 := c.Stream(id, 100, 40)
+	s2.Resize(100, 40)
+	ended := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, s2)
+		close(ended)
+	}()
+	c.Send(id, []byte{4}, false)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream goes on after its session ended")
+	}
+	if s2.Lost() {
+		t.Error("lost, with the session ended")
+	}
+}
+
+// TestSlowReader: a window that stalls while a program prints a lot is
+// dropped, then shows the session again.
+func TestSlowReader(t *testing.T) {
+	c := sendServer(t)
+	id := shSession(t, c, "read l; yes 0123456789012345678901234567890123456789 | head -c 40000000; echo fin; sleep 60")
+	s := c.Stream(id, 100, 40)
+	s.Resize(100, 40) // attached, and reads nothing
+	c.Send(id, []byte("\r"), false)
+	if !eventually(20*time.Second, shows(c, id, "fin")) {
+		t.Fatal("the program waits for the window")
+	}
+	if n := infoOf(c, id).Attached; n != 0 {
+		t.Errorf("%d attached, want the slow one dropped", n)
+	}
+	out := readAll(s)
+	if !eventually(20*time.Second, func() bool { return strings.Contains(out.since(0), "fin") }) {
+		t.Error("the stream did not come back")
+	}
+}
+
+// TestForgetExited: the server drops the sessions that ended, in time.
+func TestForgetExited(t *testing.T) {
+	ended, running := &session{exited: true, exitedAt: time.Now().Add(-time.Minute)}, &session{}
+	s := &Server{sessions: map[string]*session{"a": ended, "b": running}, order: []string{"a", "b"}}
+	s.forgetExited(time.Hour)
+	if len(s.sessions) != 2 {
+		t.Error("dropped too early")
+	}
+	s.forgetExited(time.Second)
+	if len(s.sessions) != 1 || s.sessions["b"] != running || len(s.order) != 1 || s.order[0] != "b" {
+		t.Errorf("%v %v", s.sessions, s.order)
 	}
 }

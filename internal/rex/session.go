@@ -47,6 +47,7 @@ type session struct {
 	resync     *time.Timer
 	exited     bool
 	code       int
+	exitedAt   time.Time
 	cols, rows int
 	done       chan struct{}
 }
@@ -55,29 +56,64 @@ type session struct {
 // goroutine writes so that a slow client never holds up the others.
 type attached struct {
 	conn net.Conn
-	out  chan []byte
-	once sync.Once
+
+	mu       sync.Mutex
+	wake     *sync.Cond
+	pending  []byte // what the goroutine has yet to write
+	finished bool   // it closes the connection once it wrote that
 }
 
+// maxPending is how far behind a client may be, in bytes.
+const maxPending = 16 << 20
+
+func newAttached(conn net.Conn) *attached {
+	a := &attached{conn: conn}
+	a.wake = sync.NewCond(&a.mu)
+	return a
+}
+
+// send queues p, or reports that the client is too far behind: it is
+// dropped then, and attaches again.
 func (a *attached) send(p []byte) bool {
-	select {
-	case a.out <- p:
-		return true
-	default:
-		return false // too far behind: drop it, it attaches again
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.pending) > maxPending {
+		a.pending = nil // the screen it gets as it attaches has it
+		return false
 	}
+	if !a.finished {
+		a.pending = append(a.pending, p...)
+		a.wake.Signal()
+	}
+	return true
 }
 
-func (a *attached) finish() { a.once.Do(func() { close(a.out) }) }
+func (a *attached) finish() {
+	a.mu.Lock()
+	a.finished = true
+	a.wake.Signal()
+	a.mu.Unlock()
+}
 
 func (a *attached) writer() {
-	for p := range a.out {
-		if _, err := a.conn.Write(p); err != nil {
-			break
+	defer a.conn.Close()
+	for {
+		a.mu.Lock()
+		for len(a.pending) == 0 && !a.finished {
+			a.wake.Wait()
 		}
-	}
-	a.conn.Close()
-	for range a.out {
+		p := a.pending
+		a.pending = nil
+		a.mu.Unlock()
+		if len(p) == 0 {
+			return
+		}
+		if _, err := a.conn.Write(p); err != nil {
+			a.mu.Lock()
+			a.finished, a.pending = true, nil
+			a.mu.Unlock()
+			return
+		}
 	}
 }
 
@@ -129,11 +165,13 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		select {
 		case <-read:
 		case <-time.After(150 * time.Millisecond):
-			p.close()
-			<-read
 		}
+		// Closed also when reading ended by itself, so that a session
+		// whose shell ended keeps no descriptor.
+		p.close()
+		<-read
 		s.mu.Lock()
-		s.exited, s.code = true, code
+		s.exited, s.code, s.exitedAt = true, code, time.Now()
 		for a := range s.clients {
 			a.finish()
 		}
@@ -223,7 +261,7 @@ func (s *session) read() {
 // screen and scrollback at its size, then what the session prints, and
 // what it sends is typed.
 func (s *session) attach(conn net.Conn, cols, rows int) {
-	a := &attached{conn: conn, out: make(chan []byte, 2048)}
+	a := newAttached(conn)
 	s.mu.Lock()
 	if cols > 0 && rows > 0 {
 		// The screen reflows to the window's size, which the program
@@ -234,7 +272,7 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	if title := s.vt.Title(); title != "" {
 		snap = append([]byte("\x1b]2;"+title+"\x07"), snap...)
 	}
-	a.out <- snap
+	a.send(snap)
 	exited := s.exited
 	if exited {
 		a.finish()

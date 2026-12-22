@@ -100,17 +100,25 @@ func Serve() error {
 					all = append(all, ss)
 				}
 				s.mu.Unlock()
+				// All at once: one may take a second, and Lex may
+				// open again meanwhile.
+				var wg sync.WaitGroup
 				for _, ss := range all {
-					ss.kill()
+					wg.Go(ss.kill)
 				}
+				wg.Wait()
 				os.Remove(sock)
 				return nil
 			default:
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
+			if errors.Is(err, net.ErrClosed) {
+				return err
 			}
-			return err
+			// Such as too many open files, which may pass, while
+			// returning would end every session.
+			log.Printf("rex: accepting a connection: %v", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 		go s.handle(conn)
 	}
@@ -125,6 +133,7 @@ func (s *Server) watchIdle() {
 			return
 		case <-t.C:
 		}
+		s.forgetExited(exitedKeep)
 		s.mu.Lock()
 		idle := len(s.sessions) == 0 && s.controls == 0 && time.Since(s.idleFrom) > idleTimeout
 		s.mu.Unlock()
@@ -132,6 +141,29 @@ func (s *Server) watchIdle() {
 			log.Print("rex: idle, exiting")
 			s.shutdown()
 			return
+		}
+	}
+}
+
+// exitedKeep is how long the server keeps a session whose program ended
+// and that no app closed, for lex list to tell how it did.
+const exitedKeep = 10 * time.Minute
+
+// forgetExited drops the sessions whose program ended more than keep ago.
+func (s *Server) forgetExited(keep time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, ss := range s.sessions {
+		ss.mu.Lock()
+		gone := ss.exited && time.Since(ss.exitedAt) > keep
+		ss.mu.Unlock()
+		if !gone {
+			continue
+		}
+		delete(s.sessions, id)
+		s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
+		if len(s.sessions) == 0 {
+			s.idleFrom = time.Now()
 		}
 	}
 }

@@ -70,6 +70,10 @@ func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 	cmd.SysProcAttr = hidden()
 	p := &process{cmd: cmd, stderr: &tail{}}
 	cmd.Stderr = p.stderr
+	// What ssh started, as the "ssh -W" of a ProxyJump or the master of a
+	// ControlPersist, may outlive it and hold its output open: Wait does
+	// not wait for that.
+	cmd.WaitDelay = waitDelay
 	var err error
 	if stdin != nil {
 		cmd.Stdin = stdin
@@ -96,8 +100,11 @@ func (p *process) stop() error {
 		if p.in != nil {
 			p.in.Close()
 		}
-		p.cmd.Process.Kill()
-		p.err = p.cmd.Wait()
+		// Asked to end, ssh ends its ProxyJump's or ProxyCommand's too.
+		terminate(p.cmd.Process)
+		kill := time.AfterFunc(killDelay, func() { p.cmd.Process.Kill() })
+		p.err = exitError(p.cmd.Wait())
+		kill.Stop()
 	})
 	return p.err
 }
@@ -108,9 +115,23 @@ func (p *process) wait() error {
 		if p.in != nil {
 			p.in.Close()
 		}
-		p.err = p.cmd.Wait()
+		p.err = exitError(p.cmd.Wait())
 	})
 	return p.err
+}
+
+const (
+	waitDelay = 2 * time.Second // for what ssh left behind to close its output
+	killDelay = time.Second     // for ssh to end when asked to
+)
+
+// exitError is how ssh exited, from what Wait returned: well, when only
+// something it left behind still held its output.
+func exitError(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
 }
 
 // conn is the bridge's connection: what ssh prints, and its input.

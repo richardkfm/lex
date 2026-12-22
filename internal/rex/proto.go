@@ -65,6 +65,8 @@ type Response struct {
 	ID    int64           `json:"id"`
 	Error string          `json:"error,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
+	// lost is the client's own: no answer came.
+	lost bool
 }
 
 // CreateOptions start a session.
