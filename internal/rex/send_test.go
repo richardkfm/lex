@@ -155,9 +155,6 @@ func TestSendKeysApplicationCursor(t *testing.T) {
 // TestExitWithBackgroundJob: a session whose shell ended is over, though
 // a job it left holds the terminal.
 func TestExitWithBackgroundJob(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the terminal's master blocks there")
-	}
 	c := sendServer(t)
 	id := shSession(t, c, "trap '' HUP; sleep 30 & exit 3")
 	if !eventually(5*time.Second, func() bool { return infoOf(c, id).Exited }) {
@@ -171,9 +168,6 @@ func TestExitWithBackgroundJob(t *testing.T) {
 // TestKillWhileSending: ending a pane whose program reads nothing ends the
 // send that waits on it, and tells it.
 func TestKillWhileSending(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the terminal's master blocks there")
-	}
 	c := sendServer(t)
 	id := shSession(t, c, "stty raw -echo; echo ready; exec sleep 30")
 	if !eventually(5*time.Second, shows(c, id, "ready")) {
