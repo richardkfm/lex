@@ -477,7 +477,7 @@ func probeScript(srv map[string]*bundle) string {
 	return strings.Join([]string{
 		`b=` + serverBase,
 		`case "$(uname -sm)" in "Linux x86_64") d="$b/` + id("amd64") + `";; "Linux aarch64"|"Linux arm64"|"Linux armv8l") d="$b/` + id("arm64") + `";; *) echo "lex-unsupported $(uname -sm)"; exit 0;; esac`,
-		`if [ -x "$d/lex-server" ] && [ -f "$d/libghostty-vt.so" ]; then ` + bridge + `; fi`,
+		`if [ -x "$d/lex-server" ] && [ -s "$d/lex-server" ] && [ -s "$d/libghostty-vt.so" ]; then ` + bridge + `; fi`,
 		`echo "lex-install $(uname -m)"`,
 		`read -r id n || exit 1`,
 		`[ -n "$id" ] && [ -z "$(printf %s "$id" | tr -d 0-9a-f)" ] && [ -z "$(printf %s "$n" | tr -d 0-9)" ] || exit 1`,

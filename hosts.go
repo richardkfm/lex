@@ -292,11 +292,18 @@ func (a *App) runWaiting(hc *hostConn) {
 		c := hc.client
 		hc.busy++
 		go func() {
+			var failed []string
 			for _, sid := range kills {
-				c.Kill(sid)
+				if c.Kill(sid) != nil {
+					failed = append(failed, sid)
+				}
+			}
+			if failed != nil {
+				time.Sleep(killAgain)
 			}
 			a.update(func() {
 				hc.busy--
+				a.killLater(hc, failed)
 				a.releaseHosts()
 			})
 		}()
@@ -391,7 +398,7 @@ func (a *App) createRemote(p *Pane, c *rex.Client, dir string, cols, rows int) {
 				}
 				return
 			}
-			if errors.Is(err, rex.ErrOffline) {
+			if connectionLost(err) {
 				a.whenHost(p.host, func(c *rex.Client) { a.createRemote(p, c, dir, cols, rows) })
 				return
 			}
@@ -421,6 +428,22 @@ func (a *App) clientOf(p *Pane) *rex.Client {
 	return nil
 }
 
+// killAgain is how long after a session could not be ended it is tried
+// again, on a host that is there.
+const killAgain = 500 * time.Millisecond
+
+// killLater ends sessions that could not be, as the link was lost before
+// the server answered: once the host is back, or now if it is.
+func (a *App) killLater(hc *hostConn, sids []string) {
+	if len(sids) == 0 {
+		return
+	}
+	hc.kills = append(hc.kills, sids...)
+	if a.hosts[hc.name] == hc && hc.usable() {
+		a.runWaiting(hc)
+	}
+}
+
 // killSession ends a pane's session: on a host that is offline, once it
 // is back.
 func (a *App) killSession(p *Pane) {
@@ -444,12 +467,14 @@ func (a *App) killSession(p *Pane) {
 	c := hc.client
 	hc.busy++ // the link stays until the session ended
 	go func() {
-		err := c.Kill(sid)
+		var failed []string
+		if c.Kill(sid) != nil {
+			failed = []string{sid}
+			time.Sleep(killAgain)
+		}
 		a.update(func() {
 			hc.busy--
-			if errors.Is(err, rex.ErrOffline) {
-				hc.kills = append(hc.kills, sid)
-			}
+			a.killLater(hc, failed)
 			a.releaseHosts()
 		})
 	}()

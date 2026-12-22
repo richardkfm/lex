@@ -13,9 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -315,4 +318,88 @@ func TestRemoteTabDownloads(t *testing.T) {
 		t.Errorf("%d downloads", n)
 	}
 	waitFor(t, tt, "the notice to go", func() bool { return !containsText(tt.Texts(), "Lex can download") })
+}
+
+// bridgeOf returns the process of the bridge that runs for the home of the
+// tests' ssh.
+func bridgeOf(t *testing.T, home string) *os.Process {
+	t.Helper()
+	files, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		if s := string(b); strings.HasPrefix(s, home) && strings.Contains(s, "lex-server\x00bridge") {
+			pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(f)))
+			p, err := os.FindProcess(pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatal("no bridge runs")
+	return nil
+}
+
+// A pane closed, and one made, while the link hangs and nobody noticed
+// yet: the session ends and the pane gets its own once the link is back.
+func TestRemoteHungLink(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	tab := a.newTab("test-host", "")
+	first := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(first, testShell.prompt) })
+	a.split(false)
+	closed := tab.Focus
+	waitFor(t, tt, "the split", func() bool { return paneShows(closed, testShell.prompt) })
+
+	bridge := bridgeOf(t, home)
+	bridge.Signal(syscall.SIGSTOP)
+	a.closePane(closed)
+	a.split(false)
+	made := tab.Focus
+	time.Sleep(300 * time.Millisecond) // both requests are on their way
+	tt.Frame()
+	bridge.Kill()
+	waitFor(t, tt, "the new pane", func() bool { return made.failed != "" || paneShows(made, testShell.prompt) })
+	if made.failed != "" {
+		t.Errorf("the new pane failed: %s", made.failed)
+	}
+	waitFor(t, tt, "the closed pane's session to end", func() bool {
+		infos, err := a.hosts["test-host"].client.List()
+		return err == nil && !slices.ContainsFunc(infos, func(in rex.SessionInfo) bool { return in.ID == closed.SID })
+	})
+}
+
+// A link that drops as Lex opens, before the host's server said which
+// sessions it has: the restored pane gets its own back, not a new one.
+func TestRemoteRestoreFlaky(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	p := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	a.saveNow()
+
+	flaky := filepath.Join(home, "ssh")
+	script := "#!/bin/sh\nif [ ! -e '" + home + "/dropped' ]; then touch '" + home + "/dropped'; echo lex-ok; sleep 0.2; exit 255; fi\nexec '" + os.Getenv("LEX_SSH") + "' \"$@\"\n"
+	if err := os.WriteFile(flaky, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEX_SSH", flaky)
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	var restored *Pane
+	for _, tab := range b.tabs {
+		if tab.Host == "test-host" {
+			restored = tab.panes()[0]
+		}
+	}
+	waitFor(t, bt, "the pane's session", func() bool { return restored.SID != "" })
+	if restored.SID != p.SID {
+		t.Errorf("the pane got session %s, not its own, %s", restored.SID, p.SID)
+	}
 }

@@ -323,3 +323,25 @@ func TestForgetExited(t *testing.T) {
 		t.Errorf("%v %v", s.sessions, s.order)
 	}
 }
+
+// TestFullScreenAttach: a window that attached while a full-screen program
+// ran gets the shell's screen and scrollback as that quits.
+func TestFullScreenAttach(t *testing.T) {
+	c := sendServer(t)
+	id := shSession(t, c, `echo before; printf '\033[?1049hfull'; read l; printf '\033[?1049lafter'; sleep 30`)
+	if !eventually(5*time.Second, shows(c, id, "full")) {
+		t.Fatal("not ready")
+	}
+	s := c.Stream(id, 100, 40)
+	s.Resize(100, 40)
+	out := readAll(s)
+	out.waitFor(t, 0, "full")
+	if strings.Contains(out.since(0), "before") {
+		t.Skip("the snapshot has both screens")
+	}
+	c.Send(id, []byte("\r"), false)
+	out.waitFor(t, 0, "after")
+	if !strings.Contains(out.since(0), "before") {
+		t.Errorf("%q", out.since(0))
+	}
+}

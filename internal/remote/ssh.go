@@ -43,7 +43,7 @@ type process struct {
 func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 	name, args := sshCommand()
 	l.mu.Lock()
-	asks, identity := l.tryAsks, l.identity
+	asks, identity, fresh := l.tryAsks, l.identity, l.fresh
 	l.mu.Unlock()
 	// Options on the command line win over ~/.ssh/config: BatchMode,
 	// unless the user started the try, so that ssh asks nothing out of
@@ -60,6 +60,9 @@ func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 		}
 	} else {
 		args = append(args, "-o", "BatchMode=yes")
+	}
+	if fresh {
+		args = append(args, "-o", "ControlPath=none")
 	}
 	if identity != "" {
 		args = append(args, "-i", identity)
@@ -92,6 +95,15 @@ func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 		return nil, err
 	}
 	return p, nil
+}
+
+// avoidMaster has the next tries make a connection of their own, rather
+// than share the one of the user's ControlMaster, which hangs as the link
+// did.
+func (l *Link) avoidMaster(on bool) {
+	l.mu.Lock()
+	l.fresh = on
+	l.mu.Unlock()
 }
 
 // stop ends the process, if it runs, and waits for it.
@@ -197,6 +209,8 @@ func (l *Link) marker(p *process) (string, error) {
 				return
 			}
 		}
+		// Nothing reads the rest, which ssh would wait to print.
+		p.stop()
 		ch <- result{"", errors.New("the machine printed too much before Lex's answer")}
 	}()
 	// The time to log in runs while ssh asks the user nothing.
@@ -215,6 +229,7 @@ func (l *Link) marker(p *process) (string, error) {
 				continue
 			}
 			p.stop()
+			l.avoidMaster(true)
 			return "", errors.New("ssh took too long to log in")
 		case <-l.done:
 			p.stop()

@@ -144,9 +144,11 @@ func (s *Session) fail(err error) {
 // that the link lives, a Pong when nothing else comes. It returns when the
 // session ends.
 func (s *Session) KeepAlive(interval, timeout time.Duration) {
-	t := time.NewTicker(interval)
+	// It looks more often than it pings, to end the session on time.
+	const looks = 10
+	t := time.NewTicker(interval / looks)
 	defer t.Stop()
-	for {
+	for n := 1; ; n++ {
 		select {
 		case <-s.done:
 			return
@@ -156,7 +158,9 @@ func (s *Session) KeepAlive(interval, timeout time.Duration) {
 			s.fail(ErrTimeout)
 			return
 		}
-		s.sendCtl(frame(framePing, 0, nil))
+		if n%looks == 0 {
+			s.sendCtl(frame(framePing, 0, nil))
+		}
 	}
 }
 

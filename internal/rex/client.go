@@ -35,6 +35,11 @@ type Client struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 	closed   chan struct{}
+	// upAt is when the client connected last, and wait how long it waits
+	// before it dials again after connections that ended at once; only the
+	// reading goroutine uses them.
+	upAt time.Time
+	wait time.Duration
 }
 
 // Options make a client of a server reached otherwise than through the
@@ -226,7 +231,20 @@ func (c *Client) redial() net.Conn {
 	if c.onStatus != nil {
 		c.onStatus(false)
 	}
-	wait := 250 * time.Millisecond
+	const minWait = 250 * time.Millisecond
+	if time.Since(c.upAt) > 5*time.Second {
+		c.wait = 0
+	} else {
+		// Up and lost at once, as when the machine cannot start its
+		// server, which a bridge tells by closing what it was asked for.
+		select {
+		case <-c.stop:
+			return nil
+		case <-time.After(c.wait):
+		}
+		c.wait = min(max(c.wait*2, minWait), 5*time.Second)
+	}
+	wait := minWait
 	for {
 		conn, err := c.dial()
 		if err == nil {
@@ -239,6 +257,7 @@ func (c *Client) redial() net.Conn {
 				return nil
 			default:
 			}
+			c.upAt = time.Now()
 			c.mu.Lock()
 			close(c.up)
 			c.mu.Unlock()
@@ -579,6 +598,7 @@ func (s *Stream) reattach(old net.Conn) bool {
 		s.replay = []byte(resetTerminal)
 		s.cond.Broadcast()
 		s.mu.Unlock()
+		go s.sync() // the terminal may have another size since
 		return true
 	}
 }

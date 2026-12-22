@@ -122,7 +122,7 @@ Lex keeps everything under your home directory:
 
 | | |
 |---|---|
-| `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; Lex deletes the others once nothing runs from them. |
+| `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
 | `~/.local/state/lex/` | the server's socket, log and layout, and `bin/lex`, the `lex` command of its shells |
 
 The server starts with the first tab and ends on its own once it has had

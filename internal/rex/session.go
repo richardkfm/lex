@@ -61,6 +61,11 @@ type attached struct {
 	wake     *sync.Cond
 	pending  []byte // what the goroutine has yet to write
 	finished bool   // it closes the connection once it wrote that
+
+	// partial tells that it attached while a full-screen program showed
+	// the alternate screen: it has yet to get the shell's, with its
+	// scrollback, which the snapshot lacks. The session's mu guards it.
+	partial bool
 }
 
 // maxPending is how far behind a client may be, in bytes.
@@ -243,8 +248,16 @@ func (s *session) read() {
 			s.modes.feed(data)
 			s.output += uint64(n)
 			s.lastOutput = time.Now()
+			var full []byte
 			for a := range s.clients {
-				if !a.send(data) {
+				p := data
+				if a.partial && !s.modes.alt {
+					if full == nil {
+						full = append([]byte(resetTerminal), s.snapshot()...)
+					}
+					p, a.partial = full, false
+				}
+				if !a.send(p) {
 					a.finish()
 					delete(s.clients, a)
 				}
@@ -255,6 +268,16 @@ func (s *session) read() {
 			return
 		}
 	}
+}
+
+// snapshot is the session's title and screen, for a window to show; s.mu
+// is held.
+func (s *session) snapshot() []byte {
+	snap := s.vt.Snapshot()
+	if title := s.vt.Title(); title != "" {
+		snap = append([]byte("\x1b]2;"+title+"\x07"), snap...)
+	}
+	return snap
 }
 
 // attach attaches a connection: it gets a snapshot of the session's
@@ -268,11 +291,8 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 		// learns next.
 		s.vt.Resize(cols, rows)
 	}
-	snap := s.vt.Snapshot()
-	if title := s.vt.Title(); title != "" {
-		snap = append([]byte("\x1b]2;"+title+"\x07"), snap...)
-	}
-	a.send(snap)
+	a.partial = s.modes.alt
+	a.send(s.snapshot())
 	exited := s.exited
 	if exited {
 		a.finish()

@@ -55,3 +55,24 @@ func TestStopLeftover(t *testing.T) {
 		t.Errorf("stop took %v", d)
 	}
 }
+
+// TestLinkJunk: a login that prints more than Lex reads fails, and the
+// link can be closed.
+func TestLinkJunk(t *testing.T) {
+	sshScript(t, "head -c 1000000 /dev/zero | tr '\\0' x | fold\nsleep 30\n")
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := sts.waitFor(t, Waiting); !strings.Contains(st.Err.Error(), "too much") {
+		t.Errorf("%v", st.Err)
+	}
+	closed := make(chan struct{})
+	go func() { l.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Error("Close waits")
+	}
+}
