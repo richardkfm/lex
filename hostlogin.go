@@ -215,11 +215,13 @@ func (a *App) useKey(name string) {
 				a.err = "Lex could not set up a key on " + name + ": " + err.Error()
 				return
 			}
-			f := hostsFile()
-			if !f.keyed(name) {
+			editHostsFile(func(f *recentFile) bool {
+				if f.keyed(name) {
+					return false
+				}
 				f.Keyed = append(f.Keyed, name)
-				f.save()
-			}
+				return true
+			})
 			link.SetIdentity(keyPath())
 		})
 	}()
@@ -230,9 +232,11 @@ func (a *App) declineKey(name string) {
 	if hc := a.hosts[name]; hc != nil {
 		hc.offerKey = false
 	}
-	f := hostsFile()
-	if !slices.Contains(f.NoKey, name) {
+	editHostsFile(func(f *recentFile) bool {
+		if slices.Contains(f.NoKey, name) {
+			return false
+		}
 		f.NoKey = append(f.NoKey, name)
-		f.save()
-	}
+		return true
+	})
 }

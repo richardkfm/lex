@@ -386,7 +386,7 @@ func (st *Stream) Read(p []byte) (int, error) {
 		why := st.rerr
 		st.mu.Unlock()
 		if why != "" {
-			return 0, errors.New(why)
+			return 0, &ClosedError{Why: why}
 		}
 		return 0, io.EOF
 	default:
@@ -448,6 +448,12 @@ func (st *Stream) Write(p []byte) (int, error) {
 // Close closes the stream both ways.
 func (st *Stream) Close() error { return st.CloseWithError("") }
 
+// ClosedError is why the other side closed a stream, as it told with
+// CloseWithError.
+type ClosedError struct{ Why string }
+
+func (e *ClosedError) Error() string { return e.Why }
+
 // CloseWithError closes the stream, telling the other side why: its reads
 // return an error of that text.
 func (st *Stream) CloseWithError(why string) error {
@@ -461,7 +467,10 @@ func (st *Stream) CloseWithError(why string) error {
 	st.buf = nil
 	st.cond.Broadcast()
 	st.mu.Unlock()
-	st.s.write(frame(frameClose, st.id, []byte(why)))
+	// Not waiting for the connection, which may hang: the app closes
+	// streams from its main thread. What was written before is on its way
+	// already, so the frame still comes after it.
+	st.s.sendCtl(frame(frameClose, st.id, []byte(why)))
 	if rclosed {
 		st.s.remove(st.id)
 	}

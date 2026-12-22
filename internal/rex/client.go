@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lex/internal/mux"
 )
 
 // Client is a control connection to the server.
@@ -40,6 +42,9 @@ type Client struct {
 	// reading goroutine uses them.
 	upAt time.Time
 	wait time.Duration
+	// refused is why the other side ended the last connection, when it
+	// told so and answered nothing since; mu guards it.
+	refused error
 }
 
 // Options make a client of a server reached otherwise than through the
@@ -186,6 +191,14 @@ func (c *Client) Online() bool {
 	}
 }
 
+// Refused returns why the server cannot be used though the machine is
+// reached, as when the bridge there cannot start it, or nil.
+func (c *Client) Refused() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused
+}
+
 // waitOnline waits until the client is connected, and fails once it is
 // closed.
 func (c *Client) waitOnline() error {
@@ -283,6 +296,9 @@ func (c *Client) readConn(conn net.Conn) error {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			c.mu.Lock()
+			if e, ok := errors.AsType[*mux.ClosedError](err); ok {
+				c.refused = e
+			}
 			for id, ch := range c.pending {
 				ch <- Response{ID: id, lost: true}
 				delete(c.pending, id)
@@ -295,6 +311,7 @@ func (c *Client) readConn(conn net.Conn) error {
 			continue
 		}
 		c.mu.Lock()
+		c.refused = nil
 		ch := c.pending[res.ID]
 		delete(c.pending, res.ID)
 		c.mu.Unlock()
@@ -548,8 +565,9 @@ func (s *Stream) attach() {
 }
 
 // reattach attaches the stream again after its connection old failed:
-// once the client is connected, while the session lives. It reports whether it did. Only the reading goroutine calls it,
-// once the stream attached: attach does nothing then.
+// once the client is connected, while the session lives. It reports
+// whether it did. Only the reading goroutine calls it, once the stream
+// attached: attach does nothing then.
 func (s *Stream) reattach(old net.Conn) bool {
 	old.Close()
 	s.mu.Lock()

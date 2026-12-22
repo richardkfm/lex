@@ -71,6 +71,10 @@ type Response struct {
 
 // CreateOptions start a session.
 type CreateOptions struct {
+	// ID is the session's, from NewID, for a client that may ask again
+	// when it lost the answer: a session of that ID is returned as it is.
+	// The server makes one when empty.
+	ID string `json:"id,omitempty"`
 	// Command runs instead of the user's login shell.
 	Command []string `json:"command,omitempty"`
 	Dir     string   `json:"dir,omitempty"`

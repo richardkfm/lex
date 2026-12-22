@@ -394,3 +394,108 @@ func TestRemoteRestoreFlaky(t *testing.T) {
 		t.Errorf("the pane got session %s, not its own, %s", restored.SID, p.SID)
 	}
 }
+
+// liveOn lists the live sessions of a host.
+func liveOn(a *App, name string) (ids []string) {
+	infos, err := a.hosts[name].client.List()
+	if err != nil {
+		return []string{err.Error()}
+	}
+	for _, in := range infos {
+		if !in.Exited {
+			ids = append(ids, in.ID)
+		}
+	}
+	return ids
+}
+
+// A pane closed while its host is offline, before Lex quits: its session
+// ends as the next Lex connects to the host, and gets no tab there.
+func TestRemoteCloseThenQuit(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	tab := a.newTab("test-host", "")
+	kept := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(kept, testShell.prompt) })
+	a.split(false)
+	closed := tab.Focus
+	waitFor(t, tt, "the split", func() bool { return paneShows(closed, testShell.prompt) })
+
+	t.Setenv("FAKE_SSH_FAIL", "net")
+	a.hosts["test-host"].link.Reconnect()
+	waitFor(t, tt, "the host to be offline", func() bool { return !a.hosts["test-host"].usable() })
+	a.closePane(closed)
+	a.saveNow()
+	a.closeHosts()
+
+	t.Setenv("FAKE_SSH_FAIL", "")
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	waitFor(t, bt, "the host", func() bool { hc := b.hosts["test-host"]; return hc != nil && hc.usable() })
+	waitFor(t, bt, "the closed session to end", func() bool {
+		ids := liveOn(b, "test-host")
+		return len(ids) == 1 && ids[0] == kept.SID
+	})
+	waitFor(t, bt, "nothing left to end", func() bool { return len(hostsFile().Ended) == 0 })
+	for _, tab := range b.tabs {
+		for _, p := range tab.panes() {
+			if p.SID == closed.SID {
+				t.Error("the closed session got a tab")
+			}
+		}
+	}
+}
+
+// End All Sessions while the link hangs and nobody noticed: they end once
+// it is back.
+func TestRemoteEndHung(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	p := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	bridge := bridgeOf(t, home)
+	bridge.Signal(syscall.SIGSTOP)
+	a.endHost("test-host")
+	time.Sleep(200 * time.Millisecond)
+	bridge.Kill()
+	waitFor(t, tt, "the sessions to end", func() bool { return len(hostsFile().Ended) == 0 && a.hosts["test-host"] == nil })
+
+	// A look at the host by another Lex.
+	q := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "a new shell", func() bool { return paneShows(q, testShell.prompt) })
+	if ids := liveOn(a, "test-host"); len(ids) != 1 || ids[0] != q.SID {
+		t.Errorf("sessions %v, want %s only", ids, q.SID)
+	}
+}
+
+// A machine whose server cannot start says why in the pane.
+func TestRemoteServerRefused(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	state := filepath.Join(home, ".local", "state")
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "lex"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the reason", func() bool { return containsText(tt.Texts(), "not a directory") })
+
+	// And goes on once it can.
+	if err := os.Remove(filepath.Join(state, "lex")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for !paneShows(p, testShell.prompt) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if !paneShows(p, testShell.prompt) {
+		t.Errorf("no shell: %q", tt.Texts())
+	}
+}

@@ -345,3 +345,24 @@ func TestFullScreenAttach(t *testing.T) {
 		t.Errorf("%q", out.since(0))
 	}
 }
+
+// TestCreateAgain: a session asked for again, as its answer was lost, is
+// not made twice.
+func TestCreateAgain(t *testing.T) {
+	c := sendServer(t)
+	o := CreateOptions{ID: NewID(), Command: []string{"/bin/sh"}, Dir: "/tmp"}
+	one, err := c.Create(o)
+	if err != nil || one.ID != o.ID {
+		t.Fatalf("%+v %v", one, err)
+	}
+	two, err := c.Create(o)
+	if err != nil || two.PID != one.PID {
+		t.Errorf("%+v %v, want pid %d", two, err, one.PID)
+	}
+	if list, _ := c.List(); len(list) != 1 {
+		t.Errorf("%d sessions", len(list))
+	}
+	if _, err := c.Create(CreateOptions{ID: "../x"}); err == nil {
+		t.Error("took a bad ID")
+	}
+}

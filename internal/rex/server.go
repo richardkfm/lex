@@ -23,6 +23,7 @@ import (
 
 // Server owns the sessions.
 type Server struct {
+	createMu sync.Mutex
 	mu       sync.Mutex
 	sessions map[string]*session
 	order    []string
@@ -308,7 +309,18 @@ func (s *Server) do(req Request) (any, error) {
 		if req.Create != nil {
 			o = *req.Create
 		}
-		id := newID()
+		id := o.ID
+		if id == "" {
+			id = NewID()
+		} else if !validID(id) {
+			return nil, fmt.Errorf("%q is no session ID", id)
+		}
+		// One at a time, so that a request made again finds the session.
+		s.createMu.Lock()
+		defer s.createMu.Unlock()
+		if ss, err := s.session(id); err == nil {
+			return ss.info(), nil
+		}
 		ss, err := newSession(id, o)
 		if err != nil {
 			return nil, err
@@ -385,10 +397,16 @@ func (s *Server) do(req Request) (any, error) {
 	return nil, fmt.Errorf("unknown op %q", req.Op)
 }
 
-func newID() string {
+// NewID makes the ID of a session.
+func NewID() string {
 	var b [6]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+func validID(id string) bool {
+	b, err := hex.DecodeString(id)
+	return err == nil && len(b) == 6
 }
 
 // Spawn starts a server in the background, as a process of its own that

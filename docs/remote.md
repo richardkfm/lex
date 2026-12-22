@@ -111,7 +111,9 @@ full-screen programs included, and goes on.
   tabs and the link. Its sessions keep running: the next tab you open on
   it shows them again, each in a tab of its own.
 - **End All Sessions on host** ends them.
-- Closing a pane or a tab ends its sessions, as on this computer.
+- Closing a pane or a tab ends its sessions, as on this computer. While
+  the host is offline, they end once Lex connects to it again, also after
+  a restart of Lex.
 - **Quit** leaves them running, and the next launch reopens the remote
   tabs and reattaches. **Quit and End All Sessions** ends the sessions of
   the hosts Lex is connected to as well.
