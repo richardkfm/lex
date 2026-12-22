@@ -24,6 +24,39 @@ func inspect(pid int) (p procInfo) {
 	return p
 }
 
+// groupMember returns a process of the group pgid, whose leader is gone:
+// of those the shell started, the last one, as less in "git log | less".
+func groupMember(pgid int) int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0
+	}
+	parents := map[int]int{} // of the group's processes
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid pgrp …, where comm may hold anything.
+		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+		if len(f) < 3 || f[0] == "Z" || f[2] != strconv.Itoa(pgid) {
+			continue
+		}
+		parents[pid], _ = strconv.Atoi(f[1])
+	}
+	last := 0
+	for pid, parent := range parents {
+		if _, child := parents[parent]; !child {
+			last = max(last, pid)
+		}
+	}
+	return last
+}
+
 func sysctlString(string) string { return "" }
 
 // linuxHost fills in what Linux tells of the machine: its model, from the

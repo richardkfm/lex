@@ -57,6 +57,9 @@ var programNames = map[string]string{
 // ProgramName is the name a pane's program goes by, as the app shows it:
 // "Claude Code" for claude, and any other program by its own name.
 func ProgramName(program string) string {
+	if program == "" {
+		return "" // of a pane whose program exited
+	}
 	name := strings.TrimPrefix(path.Base(program), "-")
 	if n, ok := programNames[strings.ToLower(name)]; ok {
 		return n

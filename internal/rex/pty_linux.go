@@ -15,12 +15,21 @@ func openMaster() (*os.File, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("pty: %w", err)
 	}
-	fd := int(master.Fd())
-	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		master.Close()
-		return nil, "", fmt.Errorf("pty: %w", err)
+	// Through SyscallConn, not Fd, which would make the file blocking: a
+	// Close could then not end a Read or a Write that waits.
+	n := 0
+	rc, err := master.SyscallConn()
+	if err == nil {
+		var ioErr error
+		err = rc.Control(func(fd uintptr) {
+			if ioErr = unix.IoctlSetPointerInt(int(fd), unix.TIOCSPTLCK, 0); ioErr == nil {
+				n, ioErr = unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
+			}
+		})
+		if err == nil {
+			err = ioErr
+		}
 	}
-	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
 	if err != nil {
 		master.Close()
 		return nil, "", fmt.Errorf("pty: %w", err)

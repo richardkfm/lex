@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -273,6 +274,9 @@ func (c *Client) readConn(conn net.Conn) error {
 	}
 }
 
+// sendTimeout is how long a send waits for the program to read it.
+const sendTimeout = 2 * time.Minute
+
 // call sends a request and decodes the response's data into out.
 func (c *Client) call(req Request, out any) error {
 	ch := make(chan Response, 1)
@@ -302,12 +306,20 @@ func (c *Client) call(req Request, out any) error {
 		return err
 	}
 	var res Response
+	timeout := 15 * time.Second
+	send := req.Op == "send" || req.Op == "sendEnter"
+	if send {
+		timeout = sendTimeout // a program may take its time to read it
+	}
 	select {
 	case res = <-ch:
-	case <-time.After(15 * time.Second):
+	case <-time.After(timeout):
 		c.mu.Lock()
 		delete(c.pending, req.ID)
 		c.mu.Unlock()
+		if send {
+			return errors.New("the pane's program has not read everything yet: it still gets the rest once it reads, so do not send it again")
+		}
 		return fmt.Errorf("rex: %s timed out", req.Op)
 	}
 	if res.Error != "" {
@@ -354,6 +366,28 @@ func (c *Client) SetLayout(l json.RawMessage) error {
 // as a paste when paste is set.
 func (c *Client) Send(ref string, data []byte, paste bool) error {
 	return c.call(Request{Op: "send", SID: ref, Data: data, Paste: paste}, nil)
+}
+
+// SendEnter types data into the pane ref as Send does, then presses Enter
+// as a key of its own, with nothing another command sends in between.
+func (c *Client) SendEnter(ref string, data []byte, paste bool) error {
+	err := c.call(Request{Op: "sendEnter", SID: ref, Data: data, Paste: paste}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unknown op") {
+		return err
+	}
+	// The server of an older Lex, which outlived it: in two requests.
+	if len(data) > 0 {
+		if err := c.Send(ref, data, paste); err != nil {
+			return err
+		}
+		time.Sleep(EnterDelay)
+	}
+	return c.Send(ref, []byte("\r"), false)
+}
+
+// SendKeys presses keys, as KeyBytes gives them, in the pane ref.
+func (c *Client) SendKeys(ref string, keys []byte) error {
+	return c.call(Request{Op: "send", SID: ref, Data: keys, Keys: true}, nil)
 }
 
 // Capture returns the text the pane ref shows: its last lines, as many as

@@ -89,3 +89,6 @@ func sysctlUint64(name string) uint64 {
 	v, _ := unix.SysctlUint64(name)
 	return v
 }
+
+// groupMember finds no process of a group whose leader is gone here.
+func groupMember(int) int { return 0 }

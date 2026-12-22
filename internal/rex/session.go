@@ -5,6 +5,7 @@ package rex
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,6 +27,10 @@ type session struct {
 	shell   string
 	created time.Time
 	p       *pty
+
+	// sendMu is held while a command types into the session, so that two
+	// commands' texts, and the Enter after each, do not mix.
+	sendMu sync.Mutex
 
 	mu sync.Mutex
 	// vt is the session's screen, kept by libghostty-vt, the emulator of
@@ -262,15 +267,19 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	s.mu.Unlock()
 }
 
-func (s *session) input(p []byte) {
+func (s *session) input(p []byte) error {
 	s.mu.Lock()
 	s.lastInput = time.Now()
 	exited := s.exited
 	s.mu.Unlock()
-	if !exited {
-		s.p.write(p)
+	if exited {
+		return errExited
 	}
+	_, err := s.p.write(p)
+	return err
 }
+
+var errExited = errors.New("the pane's program has exited")
 
 // resize sets the size of the terminal and reports whether it changed.
 func (s *session) resize(cols, rows int) bool {
@@ -327,23 +336,66 @@ func (s *session) resyncScreen() {
 
 // send types data into the session, as a paste when paste is set: in
 // brackets, when the program asked for them, with what would end the
-// paste early taken out.
-func (s *session) send(data []byte, paste bool) error {
+// paste early taken out; as keys when keys is set: the cursor keys as
+// the program asked for them. With enter, Enter follows as a key of its
+// own.
+func (s *session) send(data []byte, paste, keys, enter bool) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	s.mu.Lock()
-	exited, bracketed := s.exited, s.modes.paste
+	exited, modes := s.exited, s.modes
 	s.mu.Unlock()
 	if exited {
-		return errors.New("the pane's program has exited")
+		return errExited
 	}
-	if paste && bracketed {
-		data = bytes.ReplaceAll(data, []byte(pasteEnd), nil)
-		data = append(append([]byte(pasteStart), data...), pasteEnd...)
+	if paste && modes.paste {
+		data = append(append([]byte(pasteStart), stripPasteEnd(data)...), pasteEnd...)
 	}
-	s.input(data)
+	if keys && modes.appCursor {
+		data = applicationKeys(data)
+	}
+	if len(data) > 0 {
+		if err := s.input(data); err != nil {
+			return sendError(err)
+		}
+		if enter {
+			time.Sleep(EnterDelay)
+		}
+	}
+	if enter {
+		if err := s.input([]byte("\r")); err != nil {
+			return sendError(err)
+		}
+	}
 	return nil
 }
 
+func sendError(err error) error {
+	if errors.Is(err, errExited) {
+		return err
+	}
+	return fmt.Errorf("the pane closed before it took everything: %w", err)
+}
+
+// EnterDelay is how long a send waits between the text and Enter.
+// Programs as Claude Code take input that arrives at once for a paste,
+// and an Enter in it for a new line: it is pressed a moment after.
+const EnterDelay = 150 * time.Millisecond
+
 const pasteStart, pasteEnd = "\x1b[200~", "\x1b[201~"
+
+// stripPasteEnd returns data without what ends a paste, nor what would
+// after taking one out of the middle of another.
+func stripPasteEnd(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	for _, b := range data {
+		out = append(out, b)
+		if b == '~' && bytes.HasSuffix(out, []byte(pasteEnd)) {
+			out = out[:len(out)-len(pasteEnd)]
+		}
+	}
+	return out
+}
 
 // capture returns the text the session shows: its last lines, as many as
 // the session is high, or n, or all of them, scrollback included. A long
@@ -420,6 +472,10 @@ func (s *session) info() SessionInfo {
 	}
 	in.Idle = fg == in.PID
 	p := inspect(fg)
+	if p.name == "" {
+		// The first program of a pipeline ended: "git log | less".
+		p = inspect(groupMember(fg))
+	}
 	in.Program, in.Args, in.Dir = p.programName(), p.args, p.dir
 	if in.Program == "" {
 		in.Program = s.shell

@@ -192,3 +192,6 @@ func started(pid uint32) (int64, bool) {
 	}
 	return created.Nanoseconds() / 100, true
 }
+
+// groupMember finds no process of a group whose leader is gone here.
+func groupMember(int) int { return 0 }

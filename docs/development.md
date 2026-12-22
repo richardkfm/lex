@@ -72,7 +72,7 @@ with the other buttons; it resizes from its sides and bottom, not its top.
 
 ## Linux
 
-Lex runs on GTK 3 and draws with OpenGL (or on the CPU without a GPU). Panes
+Lex runs on GTK 4.14 or later and draws with OpenGL (or on the CPU without a GPU). Panes
 run your login shell, `$SHELL`, else `/bin/sh`; fish starts without its
 greeting, which some distributions make a system summary (CachyOS runs
 fastfetch). As on Windows, the window

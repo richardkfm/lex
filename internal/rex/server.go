@@ -329,12 +329,12 @@ func (s *Server) do(req Request) (any, error) {
 			os.Rename(tmp, path)
 		}
 		return nil, nil
-	case "send":
+	case "send", "sendEnter":
 		ss, err := s.find(req.SID)
 		if err != nil {
 			return nil, err
 		}
-		return nil, ss.send(req.Data, req.Paste)
+		return nil, ss.send(req.Data, req.Paste, req.Keys, req.Op == "sendEnter")
 	case "capture":
 		ss, err := s.find(req.SID)
 		if err != nil {

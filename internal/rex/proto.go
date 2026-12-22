@@ -32,12 +32,16 @@ type Request struct {
 	Rows   int             `json:"rows,omitempty"`
 	Create *CreateOptions  `json:"create,omitempty"`
 	Layout json.RawMessage `json:"layout,omitempty"`
-	// Data is what "send" types into the session SID, which "send" and
-	// "capture" take as a session's ID or the start of one.
+	// Data is what "send" types into the session SID, and "sendEnter"
+	// before it presses Enter. They and "capture" take SID as a session's
+	// ID or the start of one.
 	Data []byte `json:"data,omitempty"`
 	// Paste sends Data as a paste, bracketed when the program asked for
 	// that (mode 2004), so that its lines do not submit one by one.
 	Paste bool `json:"paste,omitempty"`
+	// Keys tells that Data is keys pressed rather than text: the cursor
+	// keys are sent as the program asked for them.
+	Keys bool `json:"keys,omitempty"`
 	// Lines is how many lines "capture" returns, from the end: the
 	// session's height when 0; All returns them all.
 	Lines int  `json:"lines,omitempty"`

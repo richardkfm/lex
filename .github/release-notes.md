@@ -25,7 +25,7 @@ the current user, without administrator rights. The installer isn't signed, so S
 choose *More info → Run anyway*. Before you upgrade, run **Quit and End All Sessions** from the command
 palette (Ctrl+Shift+P), because the session server keeps `Lex.exe` in use.
 
-**Linux (x86-64, glibc 2.28 or later, GTK 3):**
+**Linux (x86-64, GTK 4.14 or later):**
 
 - Debian or Ubuntu: `sudo apt install ./lex_<version>_amd64.deb`
 - Any distribution, without root: `sh install.sh lex-<version>-linux-amd64.tar.gz`
