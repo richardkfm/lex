@@ -258,15 +258,6 @@ func TestRemoteTab(t *testing.T) {
 	}
 }
 
-func containsText(texts []string, s string) bool {
-	for _, t := range texts {
-		if strings.Contains(t, s) {
-			return true
-		}
-	}
-	return false
-}
-
 // A host whose server is of another Lex says so, and is not used.
 func TestHostOfAnotherLex(t *testing.T) {
 	hc := &hostConn{name: "h"}
