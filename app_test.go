@@ -453,3 +453,12 @@ func TestTerminalTakesFocus(t *testing.T) {
 		t.Errorf("the focused terminal's cursor lights %d pixels: an outline, as if it had no focus", lit)
 	}
 }
+
+func containsText(texts []string, s string) bool {
+	for _, t := range texts {
+		if strings.Contains(t, s) {
+			return true
+		}
+	}
+	return false
+}

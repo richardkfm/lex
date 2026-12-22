@@ -5,11 +5,11 @@ import "bytes"
 // modes follows the terminal modes of a session's program that the
 // commands addressing a pane need, from what the program prints: whether
 // it shows the alternate screen (DEC modes 47, 1047, 1049), and whether
-// it asked for bracketed paste (2004). A sequence split across two reads
-// is kept until the rest arrives.
+// it asked for bracketed paste (2004) or for application cursor keys (1).
+// A sequence split across two reads is kept until the rest arrives.
 type modes struct {
-	alt, paste bool
-	tail       []byte
+	alt, paste, appCursor bool
+	tail                  []byte
 }
 
 // maxTail is the most of an unfinished sequence modes keeps.
@@ -31,6 +31,8 @@ func (m *modes) feed(p []byte) {
 		if len(rest) < 3 {
 			if len(rest) == 1 || rest[1] == '[' {
 				m.keep(rest)
+			} else if rest[1] == 0x1b {
+				m.keep(rest[1:])
 			} else if rest[1] == 'c' {
 				m.reset()
 			}
@@ -58,6 +60,8 @@ func (m *modes) feed(p []byte) {
 				switch string(param) {
 				case "47", "1047", "1049":
 					m.alt = on
+				case "1":
+					m.appCursor = on
 				case "2004":
 					m.paste = on
 				}
@@ -73,4 +77,4 @@ func (m *modes) keep(rest []byte) {
 	}
 }
 
-func (m *modes) reset() { m.alt, m.paste = false, false }
+func (m *modes) reset() { m.alt, m.paste, m.appCursor = false, false, false }

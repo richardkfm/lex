@@ -26,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"lex/internal/rex"
 )
@@ -121,7 +120,14 @@ func usage(args []string, stdout, stderr io.Writer) int {
 
 // Run runs a command of the command line and returns the exit code.
 func Run(name string, args []string) int {
+	words := 0
 	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			words++
+		}
+		if name == "send" && words > 1 {
+			break // in the text to send, where asking for help is a mistake to tell
+		}
 		if a == "-h" || a == "--help" || a == "-help" {
 			fmt.Fprint(os.Stdout, cliUsage)
 			return 0
@@ -161,6 +167,9 @@ func cliArgs(args []string, bools, values []string) (flags map[string]string, re
 			continue
 		}
 		name, value, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if name == "n" {
+			name = "lines" // its short name, so that the last one counts
+		}
 		switch {
 		case contains(bools, name) && !hasValue:
 			flags[name] = "true"
@@ -208,7 +217,7 @@ func loadLayout(c *rex.Client) *paneLayout {
 func programLabel(s rex.SessionInfo) string {
 	name := ProgramName(s.Program)
 	if name == "" {
-		return s.Program
+		return "-"
 	}
 	if normalName(name) == normalName(s.Program) {
 		return name
@@ -303,6 +312,9 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if self := os.Getenv("LEX_SESSION"); ref == self && rest[0] != "." && !strings.HasPrefix(self, strings.ToLower(rest[0])) {
+		return fmt.Errorf("only this pane runs %s: to type into it, name it .", rest[0])
+	}
 	var text []byte
 	if len(rest) > 1 {
 		text = []byte(strings.Join(rest[1:], " "))
@@ -313,21 +325,13 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 		// an Enter before --enter's.
 		text = trimNewline(text)
 	}
-	if len(text) > 0 {
-		if err := c.Send(ref, text, flags["paste"] != ""); err != nil {
-			return err
-		}
-	}
 	if flags["enter"] != "" {
-		if len(text) > 0 {
-			// Programs as Claude Code take input that arrives at once
-			// for a paste, and an Enter in it for a new line: press it
-			// a moment after, as a key of its own.
-			time.Sleep(enterDelay)
-		}
-		return c.Send(ref, []byte("\r"), false)
+		return c.SendEnter(ref, text, flags["paste"] != "")
 	}
-	return nil
+	if len(text) == 0 {
+		return nil
+	}
+	return c.Send(ref, text, flags["paste"] != "")
 }
 
 // trimNewline returns text without the one newline that ends it, if any.
@@ -340,9 +344,6 @@ func trimNewline(text []byte) []byte {
 	}
 	return text
 }
-
-// enterDelay is how long send --enter waits between the text and Enter.
-const enterDelay = 150 * time.Millisecond
 
 func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
 	_, rest, err := cliArgs(args, nil, nil)
@@ -364,11 +365,11 @@ func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
 		}
 		keys = append(keys, b...)
 	}
-	return c.Send(ref, keys, false)
+	return c.SendKeys(ref, keys)
 }
 
 func cliCapture(c *rex.Client, args []string, out io.Writer) error {
-	flags, rest, err := cliArgs(args, []string{"all", "json"}, []string{"lines", "n"})
+	flags, rest, err := cliArgs(args, []string{"all", "json"}, []string{"lines"})
 	if err != nil {
 		return err
 	}
@@ -380,7 +381,7 @@ func cliCapture(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	lines := 0
-	if v := flags["lines"] + flags["n"]; v != "" {
+	if v, ok := flags["lines"]; ok {
 		if lines, err = strconv.Atoi(v); err != nil || lines <= 0 {
 			return fmt.Errorf("--lines takes a number above 0, not %q", v)
 		}

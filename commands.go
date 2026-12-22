@@ -328,6 +328,7 @@ func (a *App) restartFocused() {
 	if t.Zoom == old {
 		t.Zoom = p
 	}
+	t.recent = slices.DeleteFunc(t.recent, func(q *Pane) bool { return q == old })
 	t.Focus = nil
 	t.setFocus(p)
 	a.focusReq = p
@@ -344,25 +345,38 @@ func (a *App) quitAndEnd() {
 	// The servers of the hosts end too, those that answer within a
 	// few seconds.
 	c := a.client
-	var hosts []*rex.Client
+	type host struct {
+		name string
+		c    *rex.Client
+		sids []string
+	}
+	var hosts []host
 	for _, hc := range a.hosts {
 		if hc.usable() {
-			hosts = append(hosts, hc.client)
+			h := host{hc.name, hc.client, hc.sessions(a)}
+			rememberEnded(h.name, h.sids)
+			hosts = append(hosts, h)
 		}
 	}
 	go func() {
 		done := make(chan struct{}, len(hosts))
-		for _, hc := range hosts {
+		for _, h := range hosts {
 			go func() {
-				hc.Shutdown()
+				// Those of a host that does not answer end as Lex
+				// connects to it the next time.
+				if h.c.Shutdown() == nil {
+					forgetEnded(h.name, h.sids)
+				}
 				done <- struct{}{}
 			}()
 		}
 		timeout := time.After(3 * time.Second)
+	wait:
 		for range hosts {
 			select {
 			case <-done:
 			case <-timeout:
+				break wait
 			}
 		}
 		c.Shutdown()

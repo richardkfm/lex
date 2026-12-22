@@ -126,6 +126,9 @@ const (
 	minWait = time.Second
 	maxWait = 2 * time.Minute
 	healthy = time.Minute
+	// settled is how long a link that is lost must have been up for the
+	// next try to come at once.
+	settled = 5 * time.Second
 )
 
 // ErrClosed is the error of Dial on a closed link.
@@ -141,6 +144,8 @@ type Link struct {
 	build   string // buildKey of the bundles
 	// download allows downloading the server a machine needs.
 	download bool
+	// fresh has ssh make a connection of its own (avoidMaster).
+	fresh bool
 	// ask takes ssh's questions; interactive lets the next try ask, and
 	// tryAsks the one that runs.
 	ask                  *asker
@@ -250,11 +255,10 @@ func (l *Link) Reconnect() {
 	l.mu.Lock()
 	cmd := l.cmd
 	l.mu.Unlock()
+	l.Retry() // no wait before the next try
 	if cmd != nil {
-		cmd.stop()
-		return
+		go cmd.stop()
 	}
-	l.Retry()
 }
 
 // Close ends the link; the machine's sessions go on.
@@ -301,6 +305,10 @@ func (l *Link) startTry() bool {
 func (l *Link) run() {
 	defer close(l.exited)
 	wait := minWait
+	// atOnce has the link try again without waiting when it is lost: not
+	// twice for one that ends as soon as it is up, which would be tried
+	// without end.
+	atOnce := true
 	for {
 		interactive := l.startTry()
 		l.set(Status{State: Connecting, Err: l.Status().Err, Interactive: interactive}, nil, nil)
@@ -324,6 +332,7 @@ func (l *Link) run() {
 			continue
 		}
 		up := time.Now()
+		l.avoidMaster(false)
 		l.set(Status{State: Online, Password: password}, s, cmd)
 		go s.KeepAlive(pingInterval, pingTimeout)
 		select {
@@ -337,6 +346,9 @@ func (l *Link) run() {
 			return
 		}
 		err = s.Err()
+		if errors.Is(err, mux.ErrTimeout) {
+			l.avoidMaster(true)
+		}
 		if tail := cmd.stderr.String(); tail != "" {
 			err = fmt.Errorf("%w (%s)", err, tail)
 		}
@@ -347,6 +359,20 @@ func (l *Link) run() {
 		if time.Since(up) > healthy {
 			wait = minWait
 		}
+		atOnce = atOnce || time.Since(up) > settled
+		if atOnce {
+			atOnce = false
+			select {
+			case <-l.retry: // done with that
+			default:
+			}
+			continue
+		}
+		l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
+		if !l.pause(wait) {
+			return
+		}
+		wait = min(wait*2, maxWait)
 	}
 }
 

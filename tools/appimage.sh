@@ -1,6 +1,6 @@
 #!/bin/sh
 # Packs the Linux build of Lex as an AppImage, one file that runs on any
-# x86-64 distribution with glibc 2.28 or later, GTK 3 and OpenGL, like the
+# x86-64 distribution with GTK 4.14 or later and OpenGL, like the
 # tarball: GTK and the graphics drivers are the system's, not bundled.
 #
 #   go tool mygo build -platform linux/amd64

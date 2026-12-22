@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 
@@ -113,7 +114,9 @@ func settingsPath() string { return filepath.Join(rex.Dir(), "settings.json") }
 
 func loadSettings() {
 	if b, err := os.ReadFile(settingsPath()); err == nil {
-		json.Unmarshal(b, &prefs)
+		if err := json.Unmarshal(b, &prefs); err != nil {
+			keepDamaged(settingsPath(), b, err)
+		}
 	}
 	if prefs.FontSize < 6 || prefs.FontSize > 40 {
 		prefs.FontSize = defaultFontSize
@@ -144,7 +147,9 @@ func (s *settings) migrate() {
 func saveSettings() {
 	b, _ := json.MarshalIndent(prefs, "", "  ")
 	os.MkdirAll(rex.Dir(), 0o700)
-	os.WriteFile(settingsPath(), b, 0o600)
+	if err := replaceFile(settingsPath(), b, 0o600); err != nil {
+		log.Printf("settings: %v", err)
+	}
 }
 
 // themeFor returns the theme the window shows while the system's

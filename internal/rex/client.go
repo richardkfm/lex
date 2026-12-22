@@ -9,8 +9,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"lex/internal/mux"
 )
 
 // Client is a control connection to the server.
@@ -34,6 +37,14 @@ type Client struct {
 	stop     chan struct{}
 	stopOnce sync.Once
 	closed   chan struct{}
+	// upAt is when the client connected last, and wait how long it waits
+	// before it dials again after connections that ended at once; only the
+	// reading goroutine uses them.
+	upAt time.Time
+	wait time.Duration
+	// refused is why the other side ended the last connection, when it
+	// told so and answered nothing since; mu guards it.
+	refused error
 }
 
 // Options make a client of a server reached otherwise than through the
@@ -53,6 +64,10 @@ type Options struct {
 
 // ErrOffline is the error of requests made while a client connects again.
 var ErrOffline = errors.New("rex: connecting to the server again")
+
+// ErrLost is the error of requests whose connection was lost before the
+// server answered.
+var ErrLost = errors.New("rex: connection to the server lost")
 
 // ConnectWith connects to the server o.Dial reaches.
 func ConnectWith(o Options) (*Client, error) {
@@ -85,12 +100,19 @@ func dialServer() (net.Conn, error) {
 	if err := Spawn(); err != nil {
 		return nil, fmt.Errorf("rex: starting the server: %w", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	spawned := time.Now()
+	deadline := spawned.Add(5 * time.Second)
 	for {
 		time.Sleep(30 * time.Millisecond)
 		conn, err = net.Dial("unix", SocketPath())
 		if err == nil {
 			return conn, nil
+		}
+		// A server still ending its sessions keeps the one started here
+		// from running: start another once it may be gone.
+		if time.Since(spawned) > time.Second {
+			spawned = time.Now()
+			Spawn()
 		}
 		if time.Now().After(deadline) {
 			return nil, fmt.Errorf("rex: connecting to the server: %w", err)
@@ -169,6 +191,14 @@ func (c *Client) Online() bool {
 	}
 }
 
+// Refused returns why the server cannot be used though the machine is
+// reached, as when the bridge there cannot start it, or nil.
+func (c *Client) Refused() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.refused
+}
+
 // waitOnline waits until the client is connected, and fails once it is
 // closed.
 func (c *Client) waitOnline() error {
@@ -214,7 +244,20 @@ func (c *Client) redial() net.Conn {
 	if c.onStatus != nil {
 		c.onStatus(false)
 	}
-	wait := 250 * time.Millisecond
+	const minWait = 250 * time.Millisecond
+	if time.Since(c.upAt) > 5*time.Second {
+		c.wait = 0
+	} else {
+		// Up and lost at once, as when the machine cannot start its
+		// server, which a bridge tells by closing what it was asked for.
+		select {
+		case <-c.stop:
+			return nil
+		case <-time.After(c.wait):
+		}
+		c.wait = min(max(c.wait*2, minWait), 5*time.Second)
+	}
+	wait := minWait
 	for {
 		conn, err := c.dial()
 		if err == nil {
@@ -227,6 +270,7 @@ func (c *Client) redial() net.Conn {
 				return nil
 			default:
 			}
+			c.upAt = time.Now()
 			c.mu.Lock()
 			close(c.up)
 			c.mu.Unlock()
@@ -252,8 +296,11 @@ func (c *Client) readConn(conn net.Conn) error {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			c.mu.Lock()
+			if e, ok := errors.AsType[*mux.ClosedError](err); ok {
+				c.refused = e
+			}
 			for id, ch := range c.pending {
-				ch <- Response{ID: id, Error: "connection to the server lost"}
+				ch <- Response{ID: id, lost: true}
 				delete(c.pending, id)
 			}
 			c.mu.Unlock()
@@ -264,6 +311,7 @@ func (c *Client) readConn(conn net.Conn) error {
 			continue
 		}
 		c.mu.Lock()
+		c.refused = nil
 		ch := c.pending[res.ID]
 		delete(c.pending, res.ID)
 		c.mu.Unlock()
@@ -273,13 +321,16 @@ func (c *Client) readConn(conn net.Conn) error {
 	}
 }
 
+// sendTimeout is how long a send waits for the program to read it.
+const sendTimeout = 2 * time.Minute
+
 // call sends a request and decodes the response's data into out.
 func (c *Client) call(req Request, out any) error {
 	ch := make(chan Response, 1)
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
-		return errors.New("rex: connection to the server lost")
+		return ErrLost
 	}
 	select {
 	case <-c.up:
@@ -299,16 +350,27 @@ func (c *Client) call(req Request, out any) error {
 		c.mu.Lock()
 		delete(c.pending, req.ID)
 		c.mu.Unlock()
-		return err
+		return fmt.Errorf("%w: %w", ErrLost, err)
 	}
 	var res Response
+	timeout := 15 * time.Second
+	send := req.Op == "send" || req.Op == "sendEnter"
+	if send {
+		timeout = sendTimeout // a program may take its time to read it
+	}
 	select {
 	case res = <-ch:
-	case <-time.After(15 * time.Second):
+	case <-time.After(timeout):
 		c.mu.Lock()
 		delete(c.pending, req.ID)
 		c.mu.Unlock()
+		if send {
+			return errors.New("the pane's program has not read everything yet: it still gets the rest once it reads, so do not send it again")
+		}
 		return fmt.Errorf("rex: %s timed out", req.Op)
+	}
+	if res.lost {
+		return ErrLost
 	}
 	if res.Error != "" {
 		return errors.New(res.Error)
@@ -356,6 +418,28 @@ func (c *Client) Send(ref string, data []byte, paste bool) error {
 	return c.call(Request{Op: "send", SID: ref, Data: data, Paste: paste}, nil)
 }
 
+// SendEnter types data into the pane ref as Send does, then presses Enter
+// as a key of its own, with nothing another command sends in between.
+func (c *Client) SendEnter(ref string, data []byte, paste bool) error {
+	err := c.call(Request{Op: "sendEnter", SID: ref, Data: data, Paste: paste}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unknown op") {
+		return err
+	}
+	// The server of an older Lex, which outlived it: in two requests.
+	if len(data) > 0 {
+		if err := c.Send(ref, data, paste); err != nil {
+			return err
+		}
+		time.Sleep(EnterDelay)
+	}
+	return c.Send(ref, []byte("\r"), false)
+}
+
+// SendKeys presses keys, as KeyBytes gives them, in the pane ref.
+func (c *Client) SendKeys(ref string, keys []byte) error {
+	return c.call(Request{Op: "send", SID: ref, Data: keys, Keys: true}, nil)
+}
+
 // Capture returns the text the pane ref shows: its last lines, as many as
 // it is high, or lines, or all of them.
 func (c *Client) Capture(ref string, lines int, all bool) (cp Capture, err error) {
@@ -381,10 +465,12 @@ func (c *Client) Close() error {
 
 // Stream is a session attached to, for a terminal's Conn: it attaches
 // once it knows the size of the screen, from the first Resize, or after
-// a moment at the size it had last. The stream of a client that connects
-// again attaches again once the client did, while its session lives: it
-// resets the terminal, which the session's screen is drawn on anew, and
-// what is typed meanwhile is dropped rather than typed late.
+// a moment at the size it had last. When its connection ends while its
+// session lives, as when the server dropped it for reading too slowly, it
+// attaches again, once the client connected again if that lost its
+// connection too: it resets the terminal, which the session's screen is
+// drawn on anew, and what is typed meanwhile is dropped rather than typed
+// late.
 type Stream struct {
 	c        *Client
 	sid      string
@@ -398,6 +484,9 @@ type Stream struct {
 	// returns before what the session prints, after it attached again.
 	attached bool
 	replay   []byte
+	// lost tells that the stream ended with the connection to the server
+	// rather than with its session.
+	lost bool
 	// cols and rows are the terminal's size; sentCols and sentRows the
 	// size the server was told last.
 	cols, rows         int
@@ -475,10 +564,10 @@ func (s *Stream) attach() {
 	s.cond.Broadcast()
 }
 
-// reattach attaches the stream again after its connection old failed, as
-// the client's did: once the client connected again, while the session
-// lives. It reports whether it did. Only the reading goroutine calls it,
-// once the stream attached: attach does nothing then.
+// reattach attaches the stream again after its connection old failed:
+// once the client is connected, while the session lives. It reports
+// whether it did. Only the reading goroutine calls it, once the stream
+// attached: attach does nothing then.
 func (s *Stream) reattach(old net.Conn) bool {
 	old.Close()
 	s.mu.Lock()
@@ -494,6 +583,12 @@ func (s *Stream) reattach(old net.Conn) bool {
 			return false
 		}
 		infos, err := s.c.List()
+		if err != nil && !s.c.reconnect {
+			s.mu.Lock()
+			s.lost = true
+			s.mu.Unlock()
+			return false
+		}
 		if err != nil {
 			// The client lost its connection again, or has yet to see
 			// that it lost it.
@@ -521,6 +616,7 @@ func (s *Stream) reattach(old net.Conn) bool {
 		s.replay = []byte(resetTerminal)
 		s.cond.Broadcast()
 		s.mu.Unlock()
+		go s.sync() // the terminal may have another size since
 		return true
 	}
 }
@@ -611,7 +707,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 		if err == nil || n > 0 {
 			return n, err
 		}
-		if !s.c.reconnect || !s.reattach(conn) {
+		if !s.reattach(conn) {
 			s.mu.Lock()
 			if s.err == nil {
 				s.err = err
@@ -622,19 +718,25 @@ func (s *Stream) Read(p []byte) (int, error) {
 	}
 }
 
-// Write types p into the session. The stream of a client that connects
-// again drops it while it attaches again.
+// Lost tells that the stream ended with the connection to the server,
+// which the client does not make again: not that its session did.
+func (s *Stream) Lost() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lost
+}
+
+// Write types p into the session. It is dropped while the stream attaches
+// again.
 func (s *Stream) Write(p []byte) (int, error) {
-	if s.c.reconnect {
-		s.mu.Lock()
-		conn, attached, closed := s.conn, s.attached, s.closed
-		s.mu.Unlock()
-		if attached && !closed {
-			if conn != nil {
-				conn.Write(p)
-			}
-			return len(p), nil
+	s.mu.Lock()
+	conn, attached, closed := s.conn, s.attached, s.closed
+	s.mu.Unlock()
+	if attached && !closed {
+		if conn != nil {
+			conn.Write(p)
 		}
+		return len(p), nil
 	}
 	conn, err := s.wait()
 	if err != nil {

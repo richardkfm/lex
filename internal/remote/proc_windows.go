@@ -26,3 +26,6 @@ func sshPath() string {
 	}
 	return "ssh"
 }
+
+// terminate ends a process, which Windows has no way to ask to.
+func terminate(p *os.Process) { p.Kill() }

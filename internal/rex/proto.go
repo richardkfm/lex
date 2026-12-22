@@ -32,12 +32,16 @@ type Request struct {
 	Rows   int             `json:"rows,omitempty"`
 	Create *CreateOptions  `json:"create,omitempty"`
 	Layout json.RawMessage `json:"layout,omitempty"`
-	// Data is what "send" types into the session SID, which "send" and
-	// "capture" take as a session's ID or the start of one.
+	// Data is what "send" types into the session SID, and "sendEnter"
+	// before it presses Enter. They and "capture" take SID as a session's
+	// ID or the start of one.
 	Data []byte `json:"data,omitempty"`
 	// Paste sends Data as a paste, bracketed when the program asked for
 	// that (mode 2004), so that its lines do not submit one by one.
 	Paste bool `json:"paste,omitempty"`
+	// Keys tells that Data is keys pressed rather than text: the cursor
+	// keys are sent as the program asked for them.
+	Keys bool `json:"keys,omitempty"`
 	// Lines is how many lines "capture" returns, from the end: the
 	// session's height when 0; All returns them all.
 	Lines int  `json:"lines,omitempty"`
@@ -61,10 +65,16 @@ type Response struct {
 	ID    int64           `json:"id"`
 	Error string          `json:"error,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
+	// lost is the client's own: no answer came.
+	lost bool
 }
 
 // CreateOptions start a session.
 type CreateOptions struct {
+	// ID is the session's, from NewID, for a client that may ask again
+	// when it lost the answer: a session of that ID is returned as it is.
+	// The server makes one when empty.
+	ID string `json:"id,omitempty"`
 	// Command runs instead of the user's login shell.
 	Command []string `json:"command,omitempty"`
 	Dir     string   `json:"dir,omitempty"`

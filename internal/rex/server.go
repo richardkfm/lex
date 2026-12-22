@@ -23,6 +23,7 @@ import (
 
 // Server owns the sessions.
 type Server struct {
+	createMu sync.Mutex
 	mu       sync.Mutex
 	sessions map[string]*session
 	order    []string
@@ -100,17 +101,25 @@ func Serve() error {
 					all = append(all, ss)
 				}
 				s.mu.Unlock()
+				// All at once: one may take a second, and Lex may
+				// open again meanwhile.
+				var wg sync.WaitGroup
 				for _, ss := range all {
-					ss.kill()
+					wg.Go(ss.kill)
 				}
+				wg.Wait()
 				os.Remove(sock)
 				return nil
 			default:
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
+			if errors.Is(err, net.ErrClosed) {
+				return err
 			}
-			return err
+			// Such as too many open files, which may pass, while
+			// returning would end every session.
+			log.Printf("rex: accepting a connection: %v", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 		go s.handle(conn)
 	}
@@ -125,6 +134,7 @@ func (s *Server) watchIdle() {
 			return
 		case <-t.C:
 		}
+		s.forgetExited(exitedKeep)
 		s.mu.Lock()
 		idle := len(s.sessions) == 0 && s.controls == 0 && time.Since(s.idleFrom) > idleTimeout
 		s.mu.Unlock()
@@ -132,6 +142,29 @@ func (s *Server) watchIdle() {
 			log.Print("rex: idle, exiting")
 			s.shutdown()
 			return
+		}
+	}
+}
+
+// exitedKeep is how long the server keeps a session whose program ended
+// and that no app closed, for lex list to tell how it did.
+const exitedKeep = 10 * time.Minute
+
+// forgetExited drops the sessions whose program ended more than keep ago.
+func (s *Server) forgetExited(keep time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, ss := range s.sessions {
+		ss.mu.Lock()
+		gone := ss.exited && time.Since(ss.exitedAt) > keep
+		ss.mu.Unlock()
+		if !gone {
+			continue
+		}
+		delete(s.sessions, id)
+		s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
+		if len(s.sessions) == 0 {
+			s.idleFrom = time.Now()
 		}
 	}
 }
@@ -276,7 +309,18 @@ func (s *Server) do(req Request) (any, error) {
 		if req.Create != nil {
 			o = *req.Create
 		}
-		id := newID()
+		id := o.ID
+		if id == "" {
+			id = NewID()
+		} else if !validID(id) {
+			return nil, fmt.Errorf("%q is no session ID", id)
+		}
+		// One at a time, so that a request made again finds the session.
+		s.createMu.Lock()
+		defer s.createMu.Unlock()
+		if ss, err := s.session(id); err == nil {
+			return ss.info(), nil
+		}
 		ss, err := newSession(id, o)
 		if err != nil {
 			return nil, err
@@ -329,12 +373,12 @@ func (s *Server) do(req Request) (any, error) {
 			os.Rename(tmp, path)
 		}
 		return nil, nil
-	case "send":
+	case "send", "sendEnter":
 		ss, err := s.find(req.SID)
 		if err != nil {
 			return nil, err
 		}
-		return nil, ss.send(req.Data, req.Paste)
+		return nil, ss.send(req.Data, req.Paste, req.Keys, req.Op == "sendEnter")
 	case "capture":
 		ss, err := s.find(req.SID)
 		if err != nil {
@@ -353,10 +397,16 @@ func (s *Server) do(req Request) (any, error) {
 	return nil, fmt.Errorf("unknown op %q", req.Op)
 }
 
-func newID() string {
+// NewID makes the ID of a session.
+func NewID() string {
 	var b [6]byte
 	rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+func validID(id string) bool {
+	b, err := hex.DecodeString(id)
+	return err == nil && len(b) == 6
 }
 
 // Spawn starts a server in the background, as a process of its own that

@@ -226,3 +226,44 @@ func ExampleSession() {
 	fmt.Println(string(msg))
 	// Output: bye
 }
+
+// stuckConn takes no writes once stuck, as the pipe of an ssh that hangs.
+type stuckConn struct {
+	stuck chan struct{}
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (c *stuckConn) Read([]byte) (int, error) { <-c.done; return 0, io.EOF }
+func (c *stuckConn) Write(p []byte) (int, error) {
+	select {
+	case <-c.stuck:
+		<-c.done
+		return 0, io.ErrClosedPipe
+	default:
+		return len(p), nil
+	}
+}
+func (c *stuckConn) Close() error { c.once.Do(func() { close(c.done) }); return nil }
+
+// TestCloseStuck: closing a stream does not wait for a connection that
+// hangs.
+func TestCloseStuck(t *testing.T) {
+	conn := &stuckConn{stuck: make(chan struct{}), done: make(chan struct{})}
+	s := New(conn, true, nil)
+	defer s.Close()
+	st, err := s.Open("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(conn.stuck)
+	go st.Write([]byte("held up"))
+	time.Sleep(20 * time.Millisecond)
+	closed := make(chan struct{})
+	go func() { st.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close waits for the connection")
+	}
+}

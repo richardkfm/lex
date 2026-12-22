@@ -18,6 +18,7 @@ func TestCLIArgs(t *testing.T) {
 		{[]string{"ab12", "--enter", "hi", "there"}, map[string]string{"enter": "true"}, []string{"ab12", "hi", "there"}, false},
 		{[]string{"ab12", "--lines", "5"}, map[string]string{"lines": "5"}, []string{"ab12"}, false},
 		{[]string{"ab12", "-lines=7", "-all"}, map[string]string{"lines": "7", "all": "true"}, []string{"ab12"}, false},
+		{[]string{"ab12", "--lines", "1", "-n", "2"}, map[string]string{"lines": "2"}, []string{"ab12"}, false},
 		{[]string{"ab12", "--", "--enter", "-x"}, map[string]string{}, []string{"ab12", "--enter", "-x"}, false},
 		{[]string{"ab12", "-", "x"}, map[string]string{}, []string{"ab12", "-", "x"}, false},
 		{[]string{"ab12", "--lines"}, nil, nil, true},

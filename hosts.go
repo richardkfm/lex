@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -35,6 +36,9 @@ type hostConn struct {
 	client *rex.Client
 	hello  rex.Hello
 	online bool
+	// ready tells that the server said what it is and which sessions it
+	// has, which a link lost at once may keep it from: panes wait for it.
+	ready bool
 	// status is the link's, as it last said.
 	status remote.Status
 	// err is what keeps the app from using the host's server, as its
@@ -48,8 +52,12 @@ type hostConn struct {
 	waiting []func(*rex.Client)
 	// kills are sessions closed while the host was offline, to end once it
 	// is back; busy counts requests that keep the link open meanwhile.
+	// They are in the hosts file too until they ended (Ended), for the
+	// next launch when Lex quits before.
 	kills []string
 	busy  int
+	// sids are the sessions the server had when asked last.
+	sids []string
 	// prompted tells that Lex had the link log in, asking the user, since
 	// the host was last online: it does so once, as the user comes back to
 	// its tab, never again by itself after a Cancel.
@@ -62,7 +70,9 @@ type hostConn struct {
 }
 
 // usable tells whether the host's server can take requests.
-func (hc *hostConn) usable() bool { return hc.client != nil && hc.online && hc.err == "" }
+func (hc *hostConn) usable() bool {
+	return hc.client != nil && hc.online && hc.ready && hc.err == "" && hc.client.Refused() == nil
+}
 
 // remoteServers is the directory of the servers Lex puts on other
 // machines: among the app's resources, or $LEX_REMOTE_SERVERS.
@@ -101,10 +111,11 @@ func (a *App) openHost(name string, ask bool) *hostConn {
 	if a.hosts == nil {
 		a.hosts = map[string]*hostConn{}
 	}
-	hc := &hostConn{name: name, answer: ui.NewSignal("")}
+	f := hostsFile()
+	hc := &hostConn{name: name, answer: ui.NewSignal(""), kills: slices.Clone(f.Ended[name])}
 	a.hosts[name] = hc
 	identity := ""
-	if hostsFile().keyed(name) {
+	if f.keyed(name) {
 		identity = keyPath()
 	}
 	link, err := remote.New(name, remote.Options{
@@ -149,7 +160,10 @@ func (a *App) connectHost(hc *hostConn, link *remote.Link) {
 		})
 		if err == nil {
 			hello, herr := c.Hello()
-			infos, _ := c.List()
+			var infos []rex.SessionInfo
+			if herr == nil {
+				infos, herr = c.List()
+			}
 			a.update(func() { a.hostReady(hc, link, c, hello, herr, infos) })
 			return
 		}
@@ -174,10 +188,33 @@ func (a *App) hostReady(hc *hostConn, link *remote.Link, c *rex.Client, hello re
 		c.Close() // disconnected meanwhile
 		return
 	}
-	hc.client, hc.online = c, true
-	hc.live = map[string]rex.SessionInfo{}
+	hc.client, hc.online = c, c.Online()
+	go a.pollHost(hc, c)
+	if connectionLost(herr) {
+		// It connects again: hostBack goes on then, unless it did before
+		// this ran.
+		if hc.online {
+			a.hostBack(hc)
+		}
+		a.touch()
+		return
+	}
+	a.hostSessions(hc, hello, herr, infos)
+}
+
+// connectionLost tells an error of the link from one of the server's.
+func connectionLost(err error) bool {
+	return errors.Is(err, rex.ErrLost) || errors.Is(err, rex.ErrOffline)
+}
+
+// hostSessions takes what the host's server first said.
+func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []rex.SessionInfo) {
+	hc.ready = herr == nil
+	hc.live, hc.sids = map[string]rex.SessionInfo{}, nil
 	for _, in := range infos {
-		if !in.Exited {
+		hc.sids = append(hc.sids, in.ID)
+		// Not those closed while the host was away, which end now.
+		if !in.Exited && !slices.Contains(hc.kills, in.ID) {
 			hc.live[in.ID] = in
 		}
 	}
@@ -207,7 +244,6 @@ func (a *App) hostReady(hc *hostConn, link *remote.Link, c *rex.Client, hello re
 		t.setFocus(p)
 		a.tabs = append(a.tabs, t)
 	}
-	go a.pollHost(hc, c)
 	a.changed()
 }
 
@@ -233,8 +269,16 @@ func (a *App) hostBack(hc *hostConn) {
 	}
 	go func() {
 		hello, err := c.Hello()
+		var infos []rex.SessionInfo
+		if err == nil {
+			infos, err = c.List()
+		}
 		a.update(func() {
-			if a.hosts[hc.name] != hc || hc.client != c {
+			if a.hosts[hc.name] != hc || hc.client != c || connectionLost(err) {
+				return // or lost again: this runs again as it is back
+			}
+			if !hc.ready {
+				a.hostSessions(hc, hello, err, infos)
 				return
 			}
 			a.takeHello(hc, hello, err)
@@ -258,11 +302,21 @@ func (a *App) runWaiting(hc *hostConn) {
 		c := hc.client
 		hc.busy++
 		go func() {
+			var failed, ended []string
 			for _, sid := range kills {
-				c.Kill(sid)
+				if c.Kill(sid) != nil {
+					failed = append(failed, sid)
+				} else {
+					ended = append(ended, sid)
+				}
+			}
+			forgetEnded(hc.name, ended)
+			if failed != nil {
+				time.Sleep(killAgain)
 			}
 			a.update(func() {
 				hc.busy--
+				a.killLater(hc, failed)
 				a.releaseHosts()
 			})
 		}()
@@ -300,11 +354,14 @@ func (a *App) pollHost(hc *hostConn, c *rex.Client) {
 			continue
 		}
 		byID := make(map[string]rex.SessionInfo, len(infos))
+		var sids []string
 		for _, in := range infos {
 			byID[in.ID] = in
+			sids = append(sids, in.ID)
 		}
 		a.update(func() {
 			if a.hosts[hc.name] == hc {
+				hc.sids = sids
 				a.apply(hc.name, byID)
 			}
 		})
@@ -324,7 +381,7 @@ func (a *App) remotePane(host, dir, sid string, cols, rows int) *Pane {
 			return
 		}
 		p.restored = sid != ""
-		a.createRemote(p, c, dir, cols, rows)
+		a.createRemote(p, c, rex.NewID(), dir, cols, rows)
 	})
 	return p
 }
@@ -343,22 +400,31 @@ func (a *App) shows(host, sid string) bool {
 
 // createRemote makes the session of a pane on a host, off the main
 // thread, and attaches the pane to it.
-func (a *App) createRemote(p *Pane, c *rex.Client, dir string, cols, rows int) {
+func (a *App) createRemote(p *Pane, c *rex.Client, id, dir string, cols, rows int) {
 	if cols <= 0 {
 		cols, rows = 80, 24
 	}
 	go func() {
-		info, err := c.Create(rex.CreateOptions{Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt()})
+		info, err := c.Create(rex.CreateOptions{ID: id, Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt()})
 		a.update(func() {
 			hc := a.hosts[p.host]
 			if p.closed || hc == nil || hc.client != c {
-				if err == nil {
-					go c.Kill(info.ID)
+				// It has no pane to show it, if it was made, which a lost
+				// link leaves open.
+				if err == nil || connectionLost(err) {
+					sid := id
+					if err == nil {
+						sid = info.ID // an older server's own
+					}
+					rememberEnded(p.host, []string{sid})
+					if hc != nil {
+						a.killLater(hc, []string{sid})
+					}
 				}
 				return
 			}
-			if errors.Is(err, rex.ErrOffline) {
-				a.whenHost(p.host, func(c *rex.Client) { a.createRemote(p, c, dir, cols, rows) })
+			if connectionLost(err) {
+				a.whenHost(p.host, func(c *rex.Client) { a.createRemote(p, c, id, dir, cols, rows) })
 				return
 			}
 			if err != nil {
@@ -387,6 +453,22 @@ func (a *App) clientOf(p *Pane) *rex.Client {
 	return nil
 }
 
+// killAgain is how long after a session could not be ended it is tried
+// again, on a host that is there.
+const killAgain = 500 * time.Millisecond
+
+// killLater ends sessions that could not be, as the link was lost before
+// the server answered: once the host is back, or now if it is.
+func (a *App) killLater(hc *hostConn, sids []string) {
+	if len(sids) == 0 {
+		return
+	}
+	hc.kills = append(hc.kills, sids...)
+	if a.hosts[hc.name] == hc && hc.usable() {
+		a.runWaiting(hc)
+	}
+}
+
 // killSession ends a pane's session: on a host that is offline, once it
 // is back.
 func (a *App) killSession(p *Pane) {
@@ -403,6 +485,7 @@ func (a *App) killSession(p *Pane) {
 	if hc == nil {
 		return
 	}
+	rememberEnded(p.host, []string{sid})
 	if !hc.usable() {
 		hc.kills = append(hc.kills, sid)
 		return
@@ -410,12 +493,16 @@ func (a *App) killSession(p *Pane) {
 	c := hc.client
 	hc.busy++ // the link stays until the session ended
 	go func() {
-		err := c.Kill(sid)
+		var failed []string
+		if c.Kill(sid) != nil {
+			failed = []string{sid}
+			time.Sleep(killAgain)
+		} else {
+			forgetEnded(hc.name, []string{sid})
+		}
 		a.update(func() {
 			hc.busy--
-			if errors.Is(err, rex.ErrOffline) {
-				hc.kills = append(hc.kills, sid)
-			}
+			a.killLater(hc, failed)
 			a.releaseHosts()
 		})
 	}()
@@ -481,6 +568,19 @@ func (a *App) disconnectHost(name string) {
 	a.changed()
 }
 
+// sessions are the IDs of the sessions of a host that Lex knows of.
+func (hc *hostConn) sessions(a *App) []string {
+	sids := slices.Clone(hc.sids)
+	for _, t := range a.tabs {
+		for _, p := range t.panes() {
+			if p.host == hc.name && p.SID != "" && !slices.Contains(sids, p.SID) {
+				sids = append(sids, p.SID)
+			}
+		}
+	}
+	return sids
+}
+
 // endHost ends every session of a host, and its server, and closes its
 // tabs.
 func (a *App) endHost(name string) {
@@ -495,10 +595,22 @@ func (a *App) endHost(name string) {
 	c := hc.client
 	hc.kills = nil
 	hc.busy++
+	// When the link is lost before the server answers, the sessions it had
+	// end one by one once it is back, and not one made meanwhile.
+	sids := hc.sessions(a)
+	rememberEnded(name, sids)
 	go func() {
-		c.Shutdown()
+		err := c.Shutdown()
+		if err == nil {
+			forgetEnded(name, sids)
+		} else {
+			time.Sleep(killAgain)
+		}
 		a.update(func() {
 			hc.busy--
+			if err != nil {
+				a.killLater(hc, sids)
+			}
 			a.releaseHosts()
 		})
 	}()
@@ -552,6 +664,12 @@ func (a *App) hostState(name string) (word, sentence string, ok bool) {
 		return "Connected", "", true
 	}
 	st := hc.status
+	if hc.client != nil && st.State == remote.Online {
+		if err := hc.client.Refused(); err != nil {
+			return "Error", "Lex reaches " + name + ", but its session server does not start there: " + err.Error() +
+				"\n\nLex keeps trying. The server's log there is ~/.local/state/lex/server.log.", false
+		}
+	}
 	why := ""
 	if st.Err != nil {
 		why = st.Err.Error()
@@ -595,12 +713,63 @@ type recentFile struct {
 	// whose user declined.
 	Keyed []string `json:"keyed,omitempty"`
 	NoKey []string `json:"noKey,omitempty"`
+	// Ended are the sessions closed on each host that have yet to end
+	// there, as the host was away: they do as Lex connects to it again.
+	Ended map[string][]string `json:"ended,omitempty"`
+}
+
+// hostsFileMu is held to change the hosts file.
+var hostsFileMu sync.Mutex
+
+// editHostsFile changes the hosts file: edit tells whether it did.
+func editHostsFile(edit func(f *recentFile) bool) {
+	hostsFileMu.Lock()
+	defer hostsFileMu.Unlock()
+	if f := hostsFile(); edit(&f) {
+		f.save()
+	}
+}
+
+// rememberEnded notes sessions of a host that are to end.
+func rememberEnded(host string, sids []string) {
+	if len(sids) == 0 {
+		return
+	}
+	editHostsFile(func(f *recentFile) bool {
+		if f.Ended == nil {
+			f.Ended = map[string][]string{}
+		}
+		for _, sid := range sids {
+			if !slices.Contains(f.Ended[host], sid) {
+				f.Ended[host] = append(f.Ended[host], sid)
+			}
+		}
+		return true
+	})
+}
+
+// forgetEnded takes out sessions that ended.
+func forgetEnded(host string, sids []string) {
+	if len(sids) == 0 {
+		return
+	}
+	editHostsFile(func(f *recentFile) bool {
+		left := slices.DeleteFunc(f.Ended[host], func(sid string) bool { return slices.Contains(sids, sid) })
+		if len(left) == 0 {
+			delete(f.Ended, host)
+		} else {
+			f.Ended[host] = left
+		}
+		return true
+	})
 }
 
 func hostsFile() recentFile {
 	var f recentFile
 	if b, err := os.ReadFile(recentPath()); err == nil {
-		json.Unmarshal(b, &f)
+		if err := json.Unmarshal(b, &f); err != nil {
+			keepDamaged(recentPath(), b, err)
+		}
 	}
 	return f
 }
@@ -609,7 +778,7 @@ func (f recentFile) keyed(name string) bool { return slices.Contains(f.Keyed, na
 
 func (f recentFile) save() {
 	b, _ := json.MarshalIndent(f, "", "  ")
-	if err := os.WriteFile(recentPath(), append(b, '\n'), 0o600); err != nil {
+	if err := replaceFile(recentPath(), append(b, '\n'), 0o600); err != nil {
 		log.Printf("hosts: %v", err)
 	}
 }
@@ -618,16 +787,17 @@ func loadRecentHosts() []string { return hostsFile().Recent }
 
 // rememberHost puts a host first among the recent ones.
 func (a *App) rememberHost(name string) {
-	f := hostsFile()
-	hosts := append([]string{name}, slices.DeleteFunc(slices.Clone(f.Recent), func(h string) bool { return h == name })...)
-	if len(hosts) > recentHosts {
-		hosts = hosts[:recentHosts]
-	}
-	if slices.Equal(hosts, f.Recent) {
-		return
-	}
-	f.Recent = hosts
-	f.save()
+	editHostsFile(func(f *recentFile) bool {
+		hosts := append([]string{name}, slices.DeleteFunc(slices.Clone(f.Recent), func(h string) bool { return h == name })...)
+		if len(hosts) > recentHosts {
+			hosts = hosts[:recentHosts]
+		}
+		if slices.Equal(hosts, f.Recent) {
+			return false
+		}
+		f.Recent = hosts
+		return true
+	})
 }
 
 // hostChoices are the hosts the palette offers to open a tab on: the

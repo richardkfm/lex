@@ -22,7 +22,7 @@ and the installer can't replace it while the server runs.
 
 ## Linux
 
-x86-64 with glibc 2.28 or later (Debian 10, Ubuntu 20.04 and later), GTK 3
+x86-64 with GTK 4.14 or later (Debian 13, Ubuntu 24.04, Fedora 40 and later)
 and OpenGL. On Debian and Ubuntu, install the package, which puts Lex in
 `/opt/lex` and in the applications menu:
 

@@ -21,6 +21,18 @@ var keyNames = map[string]string{
 	"f9": "\x1b[20~", "f10": "\x1b[21~", "f11": "\x1b[23~", "f12": "\x1b[24~",
 }
 
+// applicationKeys returns keys with the cursor keys as terminals send them
+// to a program that asked for application cursor keys (DEC mode 1), as
+// curses programs do: ESC O A for ESC [ A.
+var applicationKeys = func() func([]byte) []byte {
+	var pairs []string
+	for _, k := range "ABCDHF" {
+		pairs = append(pairs, "\x1b["+string(k), "\x1bO"+string(k))
+	}
+	r := strings.NewReplacer(pairs...)
+	return func(keys []byte) []byte { return []byte(r.Replace(string(keys))) }
+}()
+
 // KeyBytes returns what a terminal sends for a key named as "send-key"
 // takes it: Enter, Tab, Escape, Up, F5… in any case, Ctrl+C (or C-c),
 // Alt+X (or M-x), or a single character.
