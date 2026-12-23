@@ -1,22 +1,20 @@
-## What's new in 0.11.0
+## What's new in 0.12.0
 
-**Agents that know Lex's panes.** Ask Claude Code or Codex in one pane to "file a sub-issue and send
-it to the pane on the right", and it now knows how. Two switches in Settings ▸ General teach them
-Lex's `lex` command, which lists the panes, types into one and reads what it shows. Both are off until
-you turn them on. [How it works](https://github.com/richardkfm/lex/blob/main/docs/addressable-panes.md#claude-code-and-codex).
+**Sessions that hold on.** This release fixes what an end-to-end check of Lex found, above all in
+tabs on other machines and in the `lex` command.
 
-- **Claude Code skill** installs a skill, `lex-panes`, in `~/.claude/skills`. A skill of your own by
-  that name is left alone.
-- **Codex instructions** adds a marked section to `~/.codex/AGENTS.md`. The rest of the file stays as
-  it is, and turning the switch off takes the section out again.
-- Lex updates both as it starts, so they follow new versions of Lex. An agent session that was
-  already running may need a restart to see them.
-- `lex` alone, `lex help` or `lex --help` in a pane now prints the usage instead of opening a Lex
-  window, so an agent that tries it learns the commands.
-- `lex send --enter` no longer presses Enter twice when the text comes from a heredoc or `echo`.
+- **Remote tabs** come back after more kinds of dropped and hung links, with their panes as they were.
+- Sessions you close while their machine is offline now end once Lex connects to it again, also after
+  a restart of Lex. **End All Sessions** does the same when the link drops before the machine answers.
+- When a machine is reached but its session server does not start, the pane says why.
+- Closing a pane no longer freezes the window when ssh hangs.
+- **When the session server is lost**, Lex stays open and says so, instead of closing the panes.
+- **A pane closes when its shell exits**, also when a job left in the background holds the terminal.
+- **`lex send`, `send-key`, `capture` and `list`** have a round of fixes. A send to a program that
+  reads nothing now ends with an error instead of waiting for good.
 
 After upgrading, run **Quit and End All Sessions** from the command palette (Ctrl+Shift+P) once, so
-that the panes get the new `lex`.
+that the session server is the new one too.
 
 ## Install
 
