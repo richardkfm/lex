@@ -61,6 +61,12 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   have a context menu.
 - **Host chip** with the machine's name and model; its popover shows the
   chip, memory, OS and the session server.
+- **Find in a pane** (Ctrl+Shift+F, ⌘F on macOS) looks for text on the
+  screen and in the scrollback, whatever the case of its letters, marks
+  every match and counts them. Enter or ↑ goes to older ones, Shift+Enter
+  or ↓ to newer, Esc closes the bar. Ctrl+Shift+G (⌘G and ⇧⌘G) goes on from
+  the terminal. A program that fills the screen, as vim, keeps no
+  scrollback, so there it finds only what shows.
 - **Command palette** (Ctrl+Shift+P, or the ⚡ button): every command, and
   every pane to jump to, fuzzy-matched.
 - **Six themes**, each coloring the window, the panes and the terminals'

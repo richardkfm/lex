@@ -51,6 +51,9 @@ var (
 	cmdGrowRight   = command{Title: "Move Divider Right", Accel: "CmdOrCtrl+Ctrl+Right", Keys: "⌃⌘→", Other: shortcut{ui.Alt | ui.Shift, ui.KeyRight}, Run: func(a *App) { a.resizeFocused(1, 0) }}
 	cmdGrowUp      = command{Title: "Move Divider Up", Accel: "CmdOrCtrl+Ctrl+Up", Keys: "⌃⌘↑", Other: shortcut{ui.Alt | ui.Shift, ui.KeyUp}, Run: func(a *App) { a.resizeFocused(0, -1) }}
 	cmdGrowDown    = command{Title: "Move Divider Down", Accel: "CmdOrCtrl+Ctrl+Down", Keys: "⌃⌘↓", Other: shortcut{ui.Alt | ui.Shift, ui.KeyDown}, Run: func(a *App) { a.resizeFocused(0, 1) }}
+	cmdFind        = command{Title: "Find in Pane…", Accel: "CmdOrCtrl+F", Keys: "⌘F", Other: ctrlShift(ui.KeyF), Run: func(a *App) { a.find() }}
+	cmdFindNext    = command{Title: "Find Older Match", Accel: "CmdOrCtrl+G", Keys: "⌘G", Other: ctrlShift(ui.KeyG), Run: func(a *App) { a.findNext(false) }, Hidden: true}
+	cmdFindPrev    = command{Title: "Find Newer Match", Accel: "CmdOrCtrl+Shift+G", Keys: "⇧⌘G", Run: func(a *App) { a.findNext(true) }, Hidden: true}
 	cmdClear       = command{Title: "Clear Screen and Scrollback", Accel: "CmdOrCtrl+K", Keys: "⌘K", Other: ctrlShift(ui.KeyK), Run: func(a *App) { a.clearFocused() }, Hidden: true}
 	cmdClearScroll = command{Title: "Clear Scrollback", Run: func(a *App) { a.clearFocused() }}
 	cmdRestart     = command{Title: "Restart Shell in Pane", Run: func(a *App) { a.restartFocused() }}
@@ -70,7 +73,7 @@ var paletteCommands = append([]*command{
 	&cmdNextTab, &cmdPrevTab, &cmdNextWaiting, &cmdRenameTab,
 	&cmdFocusLeft, &cmdFocusRight, &cmdFocusUp, &cmdFocusDown,
 	&cmdGrowLeft, &cmdGrowRight, &cmdGrowUp, &cmdGrowDown,
-	&cmdSettings, &cmdBigger, &cmdSmaller, &cmdActualSize, &cmdTints,
+	&cmdFind, &cmdSettings, &cmdBigger, &cmdSmaller, &cmdActualSize, &cmdTints,
 	&cmdClearScroll, &cmdRestart, &cmdEndAll,
 }, append(animationCommands, themeCommands...)...)
 
@@ -85,7 +88,7 @@ var themeCommands = func() []*command {
 }()
 
 // commands are all of them.
-var commands = append(slices.Clone(paletteCommands), &cmdPalette, &cmdPalette2, &cmdClear)
+var commands = append(slices.Clone(paletteCommands), &cmdPalette, &cmdPalette2, &cmdClear, &cmdFindNext, &cmdFindPrev)
 
 func init() {
 	if runtime.GOOS == "darwin" {
@@ -205,6 +208,10 @@ func (a *App) menu() *mygo.Menu {
 			{Role: mygo.RoleCopy},
 			{Role: mygo.RolePaste},
 			{Role: mygo.RoleSelectAll},
+			mygo.Separator(),
+			item(&cmdFind),
+			item(&cmdFindNext),
+			item(&cmdFindPrev),
 			mygo.Separator(),
 			item(&cmdClear),
 		}},
@@ -535,11 +542,11 @@ func (a *App) palette() {
 		a.touch()
 	}
 	// The pane focused gets the keyboard back as the palette closes, but
-	// for one a command gave it.
+	// for one a command gave it, or its find bar, which asks for it.
 	ui.Watch(a.paletteOpen.Get, func(open, was bool) {
 		if was && !open {
 			a.paletteHosts = false
-			if t := a.tab(); t != nil && a.focusReq == nil {
+			if t := a.tab(); t != nil && a.focusReq == nil && !(t.Focus != nil && t.Focus.find.asked) {
 				a.focusReq = t.Focus
 				a.touch()
 			}

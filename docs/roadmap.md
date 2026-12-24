@@ -32,8 +32,7 @@ tell an agent at work from one that waits for a permission.
    what happened meanwhile. *(Rex, herdr, cmux)*
 4. **Next Waiting Pane**: done, a shortcut to the pane that has waited
    longest, on any machine. *(cmux, Zellij)*
-5. **Find in a pane**, S: MyGo's terminal can search already, Lex needs the
-   bar and the shortcuts. *(cmux)*
+5. **Find in a pane**: done, on the screen and in the scrollback. *(cmux)*
 
 **Done when** Claude Code asks for a permission on a remote machine, Lex
 notifies you, one shortcut takes you there, and the same holds after the
