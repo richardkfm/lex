@@ -197,6 +197,13 @@ func (s *Server) handle(conn net.Conn) {
 		ss.attach(conn, a.Cols, a.Rows)
 		return
 	}
+	if a.Op == "upload" {
+		var u uploadStart
+		if err := json.Unmarshal(first, &u); err == nil {
+			takeUpload(conn, r, u)
+			return
+		}
+	}
 	s.control(conn, r, first)
 }
 

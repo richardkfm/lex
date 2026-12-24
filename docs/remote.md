@@ -93,6 +93,25 @@ show, the tab offers
 **Log In in a Terminal…**, which opens a pane running `ssh <host> true`:
 answer ssh there, and Lex connects as that pane ends.
 
+## Files and screenshots
+
+Drop files on a remote pane, or paste files or an image you copied, as a
+screenshot: Lex sends them to the machine over its link and types their
+paths there. Claude Code then attaches an image as it does on this
+computer. Nothing is submitted: you press Enter.
+
+- The pane shows how far the files are, and can cancel them. You can go on
+  typing meanwhile; the paths land where the cursor is once all files
+  arrived.
+- Pasted text stays text, also when the clipboard holds an image of it, as
+  after copying from a spreadsheet.
+- Folders are not sent: pack them into an archive first.
+- The files are for you alone to read (`~/.local/state/lex/uploads/`), and
+  Lex deletes them once they are a week old, as the next file arrives.
+  Move what you want to keep.
+- A machine whose sessions started under an older Lex takes no files yet.
+  Lex says so; it works once you ended the sessions there.
+
 ## When the link drops
 
 Lex pings the other machine every 10 seconds, and takes the link for lost
@@ -125,7 +144,7 @@ Lex keeps everything under your home directory:
 | | |
 |---|---|
 | `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
-| `~/.local/state/lex/` | the server's socket, log and layout, and `bin/lex`, the `lex` command of its shells |
+| `~/.local/state/lex/` | the server's socket, log and layout, `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
 
 The server starts with the first tab and ends on its own once it has had
 no session for 10 minutes. `lex list`, `send` and `capture` work in its

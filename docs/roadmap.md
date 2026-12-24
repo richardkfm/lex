@@ -40,7 +40,7 @@ laptop slept in between.
 
 ## 0.14: Work on a remote machine as if it were here
 
-1. **Files and screenshots**, M: drop a file on a remote pane or paste an
+1. **Files and screenshots**: done. Drop a file on a remote pane or paste an
    image, and Lex uploads it over its link and types the path. *(Rex, cmux)*
 2. **Port forwarding**, M: open a dev server of the machine on localhost,
    from the host chip, over the same link; it returns with the link. *(Rex)*
