@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,11 @@ type session struct {
 	shell   string
 	created time.Time
 	p       *pty
+	// command, place and prompt are as CreateOptions had them.
+	command bool
+	place   *Place
+	prompt  string
+	dir     string // it started in
 
 	// sendMu is held while a command types into the session, so that two
 	// commands' texts, and the Enter after each, do not mix.
@@ -49,6 +55,7 @@ type session struct {
 	exited     bool
 	code       int
 	exitedAt   time.Time
+	focus      bool // asked for with "focus", and not shown yet
 	cols, rows int
 	done       chan struct{}
 	// replies holds the answers to the program under way (answer).
@@ -150,6 +157,7 @@ func newSession(id string, o CreateOptions) (*session, error) {
 	}
 	s := &session{
 		id: id, shell: name, created: time.Now(), p: p,
+		command: runsCommand(o.Command), place: o.Place, prompt: o.Prompt, dir: dir,
 		clients: map[*attached]struct{}{},
 		cols:    cols, rows: rows, done: make(chan struct{}),
 		replies: make(chan struct{}, 8),
@@ -187,10 +195,31 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		clear(s.clients)
 		s.mu.Unlock()
 		close(s.done)
-		s.vt.Close()
+		if !s.kept() {
+			s.vt.Close()
+		}
 	}()
 	return s, nil
 }
+
+// runsCommand tells whether what a session starts is a command, and not a
+// shell to type into: none at all, or a shell with nothing to run.
+func runsCommand(cmd []string) bool {
+	if len(cmd) == 0 {
+		return false
+	}
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(cmd[0])), ".exe") {
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "fish", "nu", "elvish", "pwsh", "powershell", "cmd":
+	default:
+		return true
+	}
+	return slices.ContainsFunc(cmd[1:], func(arg string) bool {
+		return !strings.HasPrefix(arg, "-") || !strings.HasPrefix(arg, "--") && strings.Contains(arg, "c")
+	})
+}
+
+// kept is SessionInfo.Kept: its screen stays too, until it is forgotten.
+func (s *session) kept() bool { return s.command && s.place != nil }
 
 // sessionEnv returns the environment of a session's shell: the server's,
 // without what other terminals and an AppImage set, and what terminal
@@ -483,10 +512,7 @@ func stripPasteEnd(data []byte) []byte {
 func (s *session) capture(n int, all bool) Capture {
 	s.mu.Lock()
 	c := Capture{ID: s.id, Alternate: s.modes.alt, Exited: s.exited, Cols: s.cols, Rows: s.rows}
-	text := ""
-	if !s.exited {
-		text = s.vt.Text()
-	}
+	text := s.vt.Text() // none once closed
 	s.mu.Unlock()
 	if c.Exited {
 		c.Alternate = false
@@ -529,6 +555,9 @@ func (s *session) kill() {
 	case <-time.After(time.Second):
 		s.p.kill()
 	}
+	if s.kept() {
+		s.vt.Close()
+	}
 }
 
 // info describes the session and what runs in its foreground.
@@ -540,10 +569,12 @@ func (s *session) info() SessionInfo {
 		Output: s.output, Bells: int(s.bells.Load()), Exited: s.exited, ExitCode: s.code,
 		Attached: len(s.clients), Cols: s.cols, Rows: s.rows,
 		Alternate: s.modes.alt && !s.exited,
+		Command:   s.command, Place: s.place, Focus: s.focus, Seen: s.status.seen,
 	}
 	s.mu.Unlock()
 	in.PID = s.p.pid()
 	if in.Exited {
+		in.Dir = s.dir
 		return in
 	}
 	asOf := time.Now()
@@ -551,7 +582,7 @@ func (s *session) info() SessionInfo {
 	if fg <= 0 {
 		fg = in.PID
 	}
-	in.Idle = fg == in.PID
+	in.Idle = fg == in.PID && !s.command
 	p := inspect(fg)
 	if p.name == "" {
 		// The first program of a pipeline ended: "git log | less".

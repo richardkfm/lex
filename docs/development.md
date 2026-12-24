@@ -122,9 +122,10 @@ of the run ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)).
 | `programs.go` | how programs show: names and glyphs |
 | `style.go`, `settings.go` | colors, fonts, terminal themes; the settings and how they apply |
 | `internal/rex` | the session server and its client: PTYs, foreground processes, headless screens, the socket protocol, the modes and keys of addressable panes (`modes.go`, `keys.go`), the files sent to a machine (`upload.go`), its ports (`forward.go`, `ports_linux.go`), and the shells' Oh My Posh prompt (`prompt.go`, `prompt/`) |
-| `internal/cli` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, and how it finds the pane a command names; in Lex and in `lex-server` |
+| `internal/cli` | the command line of addressable panes: `list`, `send`, `send-key`, `capture`, opening and closing panes (`open.go`), `wait` (`wait.go`), and how it finds the pane a command names; in Lex and in `lex-server` |
 | `internal/mux` | the streams of one connection: what carries a machine's control connection and panes over ssh |
 | `hosts.go`, `hostsview.go` | remote tabs: a connection per host, its panes waiting while it is offline, recent hosts, and the palette's hosts, the notice over waiting panes and the host chip's popover |
+| `opened.go` | the panes the `lex` command opened, closed or asked to show |
 | `forward.go` | ports of a host open on this computer: the listeners and their connections, the links of remote panes that name localhost, and the host chip's list of ports |
 | `upload.go` | files and images dropped or pasted on a remote pane: sent to its machine, then their paths typed |
 | `internal/remote` | a link to another machine: runs the system's `ssh` and `lex-server bridge` there, puts the server there first (downloading it for arm64), and connects again when the link is lost |

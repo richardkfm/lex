@@ -38,11 +38,13 @@ type paneLayout struct {
 // layoutJSON is what the command line reads of the layout the app keeps
 // in the server: the app's savedLayout (state.go), whose JSON it shares.
 type layoutJSON struct {
-	Active int `json:"active"`
-	Tabs   []struct {
-		Name string    `json:"name"`
-		Root *nodeJSON `json:"root"`
-	} `json:"tabs"`
+	Active int       `json:"active"`
+	Tabs   []tabJSON `json:"tabs"`
+}
+
+type tabJSON struct {
+	Name string    `json:"name"`
+	Root *nodeJSON `json:"root"`
 }
 
 type nodeJSON struct {
@@ -53,11 +55,65 @@ type nodeJSON struct {
 	B        *nodeJSON `json:"b"`
 }
 
-// parseLayout reads the layout the app keeps in the server.
-func parseLayout(b []byte) *paneLayout {
+// place adds the panes of the sessions that have a place and no pane, as
+// the app will (App.adopt). The server lists sessions from the oldest, so
+// that one placed beside another comes after it.
+func (l *layoutJSON) place(sessions []rex.SessionInfo) {
+	find := func(sid string) (tab int, n *nodeJSON) {
+		var walk func(n *nodeJSON) *nodeJSON
+		walk = func(n *nodeJSON) *nodeJSON {
+			if n == nil || n.A == nil && n.B == nil {
+				if n != nil && n.SID == sid && sid != "" {
+					return n
+				}
+				return nil
+			}
+			if m := walk(n.A); m != nil {
+				return m
+			}
+			return walk(n.B)
+		}
+		for i, t := range l.Tabs {
+			if m := walk(t.Root); m != nil {
+				return i, m
+			}
+		}
+		return -1, nil
+	}
+	for _, s := range sessions {
+		if s.Place == nil || s.Exited && !s.Kept() {
+			continue
+		}
+		if _, n := find(s.ID); n != nil {
+			continue
+		}
+		tab, n := find(s.Place.Beside)
+		if n != nil && !s.Place.Tab {
+			old := *n
+			*n = nodeJSON{Vertical: s.Place.Down, Ratio: 0.5, A: &old, B: &nodeJSON{SID: s.ID}}
+			continue
+		}
+		if n == nil {
+			tab = len(l.Tabs) - 1
+		}
+		l.Tabs = slices.Insert(l.Tabs, tab+1, tabJSON{Name: s.Place.Name, Root: &nodeJSON{SID: s.ID}})
+		if tab+1 <= l.Active && len(l.Tabs) > 1 {
+			l.Active++
+		}
+	}
+}
+
+// parseLayout reads the layout the app keeps in the server,
+// with the sessions the lex command opened that the app has yet to give
+// their panes, as while no window is open.
+func parseLayout(b []byte, sessions []rex.SessionInfo) *paneLayout {
 	pl := &paneLayout{panes: map[string]placedPane{}, names: map[int]string{}}
 	var l layoutJSON
-	if len(b) == 0 || json.Unmarshal(b, &l) != nil {
+	if len(b) > 0 && json.Unmarshal(b, &l) != nil {
+		l = layoutJSON{}
+	}
+	l.place(sessions)
+	if len(l.Tabs) == 0 {
 		return pl
 	}
 	pl.active = l.Active + 1

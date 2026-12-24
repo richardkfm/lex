@@ -47,6 +47,9 @@ type hostConn struct {
 	// live are the sessions the server had when the client connected, for
 	// the panes of a restored layout to attach to.
 	live map[string]rex.SessionInfo
+	// gone are panes whose sessions "lex close" ended while no window was
+	// open, to close.
+	gone []*Pane
 	// waiting runs once the host can be used: what panes wait for to make
 	// or attach their sessions.
 	waiting []func(*rex.Client)
@@ -223,7 +226,7 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 	for _, in := range infos {
 		hc.sids = append(hc.sids, in.ID)
 		// Not those closed while the host was away, which end now.
-		if !in.Exited && !slices.Contains(hc.kills, in.ID) {
+		if (!in.Exited || in.Kept()) && !slices.Contains(hc.kills, in.ID) {
 			hc.live[in.ID] = in
 		}
 	}
@@ -245,13 +248,7 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 		if shown[in.ID] {
 			continue
 		}
-		t := &Tab{ID: a.id(), Host: hc.name}
-		p := &Pane{ID: a.id(), host: hc.name, SID: in.ID, info: in, startDir: in.Dir, home: hc.hello.Host.Home}
-		a.attach(p, in.Cols, in.Rows)
-		t.Root = &Node{ID: a.id(), Pane: p}
-		p.Tab, p.Node = t, t.Root
-		t.setFocus(p)
-		a.tabs = append(a.tabs, t)
+		a.adopt(hc.name, in)
 	}
 	a.changed()
 }
@@ -380,14 +377,18 @@ func (a *App) pollHost(hc *hostConn, c *rex.Client) {
 
 // remotePane makes a pane on a host, whose session it makes, or attaches
 // to sid's when the host still has it, once the host can be used.
-func (a *App) remotePane(host, dir, sid string, cols, rows int) *Pane {
-	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, info: rex.SessionInfo{Dir: dir}}
+func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pane {
+	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, opened: opened, info: rex.SessionInfo{Dir: dir}}
 	a.whenHost(host, func(c *rex.Client) {
 		hc := a.hosts[host]
 		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
 			p.SID, p.info, p.pending, p.home = sid, in, false, hc.hello.Host.Home
 			a.attach(p, in.Cols, in.Rows)
 			a.changed()
+			return
+		}
+		if opened && (len(a.tabs) > 1 || len(p.Tab.panes()) > 1) {
+			hc.gone = append(hc.gone, p)
 			return
 		}
 		p.restored = sid != ""
@@ -486,6 +487,10 @@ func (a *App) killSession(p *Pane) {
 	if sid == "" {
 		return
 	}
+	if a.killed == nil {
+		a.killed = map[string]bool{}
+	}
+	a.killed[sid] = true
 	if p.host == "" {
 		c := a.client
 		go c.Kill(sid)

@@ -38,7 +38,9 @@ Lex and `lex send` are real; the two sessions are staged.*
   done or failed, on any machine, notifies you when you aren't looking, and
   Ctrl+Shift+J takes you there.
 - **Addressable panes**: `lex list`, `send`, `send-key` and `capture` let
-  a script or an agent drive a pane, named by its ID, by where it is
+  a script or an agent drive a pane, and `lex split`, `new`, `wait` and
+  `close` open one, wait for it and close it, on a remote machine while
+  your computer is off. A pane is named by its ID, by where it is
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…), and a
   Claude Code skill and Codex instructions, on asking, teach them to the
   agents in the panes.
@@ -56,6 +58,8 @@ the `PATH`:
 lex list                           # the panes: ID, tab, where, program, state
 lex send right "npm test" --enter  # type into the pane right of this one
 lex capture codex --lines 50       # read the last 50 lines of the pane running Codex
+lex split down -- npm test         # open a pane that runs a command, and print its ID
+lex wait codex                     # wait until it is done, or needs you
 ```
 
 ## Install

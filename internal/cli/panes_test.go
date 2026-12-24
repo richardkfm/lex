@@ -26,7 +26,7 @@ var testSessions = []rex.SessionInfo{
 }
 
 func TestNeighbors(t *testing.T) {
-	pl := parseLayout([]byte(testLayout))
+	pl := parseLayout([]byte(testLayout), nil)
 	for _, tc := range []struct{ self, dir, want string }{
 		{"aa1100000000", "right", "cc3300000000"}, // it shares more of aa11's side
 		{"aa1100000000", "left", ""},
@@ -52,7 +52,7 @@ func TestNeighbors(t *testing.T) {
 }
 
 func TestResolvePane(t *testing.T) {
-	pl := parseLayout([]byte(testLayout))
+	pl := parseLayout([]byte(testLayout), nil)
 	for _, tc := range []struct{ ref, self, want, err string }{
 		{".", "bb2200000000", "bb2200000000", ""},
 		{".", "", "", "not one of Lex's"},
