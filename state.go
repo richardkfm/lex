@@ -81,6 +81,8 @@ type Pane struct {
 	// shows (notify.go).
 	told    time.Time
 	retract func()
+	// find is the pane's find bar (find.go).
+	find finder
 	// card is the pane's card in its tab's box, while it shows, and
 	// inner how large its content was the last time it was not moving,
 	// which it keeps while it moves.
@@ -289,6 +291,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool { return takeShortcut(a, mods, key) },
 		OnTitle: func(title string) {
 			update(func() { p.title = title })
+		},
+		OnSearch: func(st terminal.SearchStatus) {
+			update(func() { p.find.status = st })
 		},
 		OnBell: func() {
 			update(func() { a.ring(p) })

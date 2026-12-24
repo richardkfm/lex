@@ -585,6 +585,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 					tv := terminal.View(term).Style(s.Width(s.Fill), s.Height(s.Fill))
 					a.focusable(t, p, tv)
 				})
+				a.findBar(t, p)
 				a.hostOverlay(p)
 			})
 		})
