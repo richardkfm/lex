@@ -11,6 +11,11 @@ package cli
 //	lex send <pane> [--enter] [--paste] [--] [text…]
 //	lex send-key <pane> <key>…
 //	lex capture <pane> [--lines N | --all] [--json]
+//	lex wait <pane> [--timeout T] [--quiet T] [--json]       (wait.go)
+//	lex split [right|down] [--pane P] [--dir D] [-- cmd…]    (open.go)
+//	lex new [--name N] [--dir D] [-- cmd…]
+//	lex close <pane> [--force]
+//	lex focus <pane>
 //
 // A pane is named by its ID as list shows it, or the start of one; by "."
 // for the pane the command runs in (LEX_SESSION), or left, right, up and
@@ -36,6 +41,11 @@ var cliCommands = map[string]func(c *rex.Client, args []string, out io.Writer) e
 	"send":     cliSend,
 	"send-key": cliSendKey,
 	"capture":  cliCapture,
+	"wait":     cliWait,
+	"split":    cliSplit,
+	"new":      cliNew,
+	"close":    cliClose,
+	"focus":    cliFocus,
 }
 
 const cliUsage = `Usage:
@@ -44,6 +54,14 @@ const cliUsage = `Usage:
   lex send <pane> [--enter] [--paste] [text…]     type text into a pane (no text: stdin)
   lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
   lex capture <pane> [--lines N | --all] [--json] the text a pane shows
+  lex wait <pane> [--timeout T] [--quiet T] [--json]
+                                                  wait until a pane is done or needs the user
+  lex split [right|down] [--pane <pane>] [--dir D] [--focus] [-- command…]
+                                                  open a pane next to one (this one), print its ID
+  lex new [--name N] [--dir D] [--focus] [-- command…]
+                                                  the same in a new tab
+  lex close <pane> [--force]                      close a pane that split or new opened (--force: any)
+  lex focus <pane>                                show a pane to the user
 
 In Lex's panes, lex is on the PATH; elsewhere, run Lex's executable with
 these arguments ($LEX_BIN in a pane).
@@ -60,6 +78,14 @@ text from stdin; --paste sends it as a paste, so that a program as Claude
 Code or Codex takes its lines as one message.
 capture prints the pane's last lines, as many as it is high, or N, or all
 of them with the scrollback; a full-screen program's screen has none.
+wait prints the result and exits with 0: done, 3: it waits for the user,
+4: it failed or was closed, 124: the time T (90, 90s, 10m) is over, 1: lex
+could not wait. A shell is done at its prompt, a command as it ends, and an
+agent when it says so; for a program that says nothing of its state, --quiet
+T takes it for done once it printed nothing for T.
+split and new run your shell, or a command as given after --; one argument
+with spaces runs in sh. A command's pane stays after it ended, for wait and
+capture, until it is closed. They leave the user's focus where it is.
 `
 
 // tildePath writes a path in the home directory from "~".
@@ -128,12 +154,12 @@ func Run(name string, args []string) int {
 		if name == "send" && words > 1 {
 			break // in the text to send, where asking for help is a mistake to tell
 		}
+		if a == "--" {
+			break // a command, or text, comes
+		}
 		if a == "-h" || a == "--help" || a == "-help" {
 			fmt.Fprint(os.Stdout, cliUsage)
 			return 0
-		}
-		if a == "--" {
-			break
 		}
 	}
 	c, err := rex.Dial()
@@ -143,6 +169,9 @@ func Run(name string, args []string) int {
 	}
 	defer c.Close()
 	if err := cliCommands[name](c, args, os.Stdout); err != nil {
+		if code, ok := err.(exitCode); ok {
+			return int(code)
+		}
 		if strings.Contains(err.Error(), "unknown op") {
 			err = errors.New("the session server is of an older Lex: quit Lex, end all sessions and open it again")
 		}
@@ -203,14 +232,21 @@ func paneRef(c *rex.Client, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return resolvePane(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c))
+	return resolvePane(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c, sessions))
 }
 
-// loadLayout returns the panes of the layout the app keeps in the server.
-func loadLayout(c *rex.Client) *paneLayout {
+// loadLayout returns the panes of the layout the app keeps in the server,
+// and those of sessions the app has yet to place.
+func loadLayout(c *rex.Client, sessions []rex.SessionInfo) *paneLayout {
 	b, _ := c.Layout()
-	return parseLayout(b)
+	return parseLayout(b, sessions)
 }
+
+// exitCode is the error of a command that said what it had to, and ends
+// with this code.
+type exitCode int
+
+func (e exitCode) Error() string { return "exit code " + strconv.Itoa(int(e)) }
 
 // programLabel is how list names a pane's program: as its header does,
 // and by its process too when that differs.
@@ -237,7 +273,7 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	pl := loadLayout(c)
+	pl := loadLayout(c, sessions)
 	self := os.Getenv("LEX_SESSION")
 	if flags["json"] != "" {
 		type pane struct {

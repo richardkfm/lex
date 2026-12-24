@@ -150,16 +150,27 @@ func (s *Server) watchIdle() {
 // and that no app closed, for lex list to tell how it did.
 const exitedKeep = 10 * time.Minute
 
+// commandKeep is exitedKeep of the commands the lex command opened: who
+// opened one may take its time to read what it left.
+const commandKeep = 24 * time.Hour
+
 // forgetExited drops the sessions whose program ended more than keep ago.
 func (s *Server) forgetExited(keep time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, ss := range s.sessions {
 		ss.mu.Lock()
+		keep := keep
+		if ss.kept() {
+			keep = max(keep, commandKeep)
+		}
 		gone := ss.exited && time.Since(ss.exitedAt) > keep
 		ss.mu.Unlock()
 		if !gone {
 			continue
+		}
+		if ss.kept() {
+			ss.vt.Close()
 		}
 		delete(s.sessions, id)
 		s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
@@ -239,7 +250,7 @@ func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
 		if err := json.Unmarshal(line, &req); err == nil {
 			// Kills wait for the session to end, and finding who listens
 			// on the ports reads all of /proc: answer them aside.
-			if req.Op == "kill" || req.Op == "ports" {
+			if req.Op == "kill" || req.Op == "close" || req.Op == "ports" {
 				go func() { reply(s.request(req)) }()
 			} else {
 				reply(s.request(req))
@@ -299,6 +310,18 @@ func (s *Server) find(ref string) (*session, error) {
 	return found, nil
 }
 
+// end ends a session and forgets it.
+func (s *Server) end(ss *session) {
+	ss.kill()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, ss.id)
+	s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == ss.id })
+	if len(s.sessions) == 0 {
+		s.idleFrom = time.Now()
+	}
+}
+
 func (s *Server) do(req Request) (any, error) {
 	switch req.Op {
 	case "hello":
@@ -336,6 +359,12 @@ func (s *Server) do(req Request) (any, error) {
 		if ss, err := s.session(id); err == nil {
 			return ss.info(), nil
 		}
+		if o.Place != nil && o.Prompt == "" {
+			// As the shell it goes next to has it, which the app chose.
+			if ss, err := s.session(o.Place.Beside); err == nil {
+				o.Prompt = ss.prompt
+			}
+		}
 		ss, err := newSession(id, o)
 		if err != nil {
 			return nil, err
@@ -350,14 +379,26 @@ func (s *Server) do(req Request) (any, error) {
 		if err != nil {
 			return nil, nil // already gone
 		}
-		ss.kill()
-		s.mu.Lock()
-		delete(s.sessions, req.SID)
-		s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == req.SID })
-		if len(s.sessions) == 0 {
-			s.idleFrom = time.Now()
+		s.end(ss)
+		return nil, nil
+	case "close":
+		ss, err := s.find(req.SID)
+		if err != nil {
+			return nil, err
 		}
-		s.mu.Unlock()
+		if ss.place == nil && !req.Force {
+			return nil, errors.New("this pane was not opened with lex split or lex new: --force closes it all the same, and ends what runs in it")
+		}
+		s.end(ss)
+		return nil, nil
+	case "focus", "focused":
+		ss, err := s.find(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		ss.mu.Lock()
+		ss.focus = req.Op == "focus"
+		ss.mu.Unlock()
 		return nil, nil
 	case "resize":
 		ss, err := s.session(req.SID)

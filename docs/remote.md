@@ -177,8 +177,10 @@ Lex keeps everything under your home directory:
 | `~/.local/state/lex/` | the server's socket, log and layout, `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
 
 The server starts with the first tab and ends on its own once it has had
-no session for 10 minutes. `lex list`, `send` and `capture` work in its
-panes, on its own sessions.
+no session for 10 minutes. The `lex` command works in its panes, on its own
+sessions: an agent there can open panes, wait for them and read them while
+your computer is off
+([more](addressable-panes.md#opening-panes-and-waiting-for-them)).
 
 To remove Lex from a machine, end its sessions, then delete both
 directories.

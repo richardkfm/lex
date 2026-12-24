@@ -406,6 +406,17 @@ func (c *Client) Resize(sid string, cols, rows int) error {
 // or failed (SessionInfo.Status), for every window to show.
 func (c *Client) Seen(sid string) error { return c.call(Request{Op: "seen", SID: sid}, nil) }
 
+// Focus asks the app to show the session's pane, and Focused tells that it
+// did. ref is a session's ID or the start of one.
+func (c *Client) Focus(ref string) error { return c.call(Request{Op: "focus", SID: ref}, nil) }
+
+func (c *Client) Focused(sid string) error { return c.call(Request{Op: "focused", SID: sid}, nil) }
+
+// CloseSession ends a session the lex command opened, or with force any.
+func (c *Client) CloseSession(ref string, force bool) error {
+	return c.call(Request{Op: "close", SID: ref, Force: force}, nil)
+}
+
 func (c *Client) Layout() (json.RawMessage, error) {
 	var l json.RawMessage
 	err := c.call(Request{Op: "getLayout"}, &l)
