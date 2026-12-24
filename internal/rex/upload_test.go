@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -51,7 +52,10 @@ func uploads(t *testing.T) (files []string) {
 }
 
 func TestUpload(t *testing.T) {
-	c := uploadClient(t, serveUpload)
+	var serving sync.WaitGroup
+	c := uploadClient(t, func(conn net.Conn) { defer serving.Done(); serveUpload(conn) })
+	dial := c.dial
+	c.dial = func() (net.Conn, error) { serving.Add(1); return dial() }
 	data := bytes.Repeat([]byte("line\n{\"op\":\"shutdown\"}\n"), 20000)
 	var told int64
 	path, err := c.Upload(context.Background(), "a b.txt", int64(len(data)), bytes.NewReader(data), func(n int64) { told = n })
@@ -83,9 +87,7 @@ func TestUpload(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: %v", err)
 	}
-	for deadline := time.Now().Add(3 * time.Second); len(uploads(t)) != 2 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
+	serving.Wait() // it deletes what it has after the client is gone
 	if got := uploads(t); len(got) != 2 {
 		t.Errorf("files left: %q", got)
 	}
