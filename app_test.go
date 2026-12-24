@@ -105,6 +105,10 @@ func waitFor(t *testing.T, tt *ui.Tester, what string, cond func() bool) {
 	}
 }
 
+func paneShows(p *Pane, s string) bool {
+	return p.term != nil && strings.Contains(p.term.Text(), s)
+}
+
 func TestPanesAndTabs(t *testing.T) {
 	a, tt := newTestApp(t)
 	tab := a.tab()

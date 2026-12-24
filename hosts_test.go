@@ -131,10 +131,6 @@ func newRemoteTestApp(t *testing.T) (*App, *ui.Tester) {
 	return a, tt
 }
 
-func paneShows(p *Pane, s string) bool {
-	return p.term != nil && strings.Contains(p.term.Text(), s)
-}
-
 // A tab opened on a host runs its panes there: they show that they wait
 // for it, then a shell; one split from it runs there too; as the link
 // drops they say so, and come back with their screens; and the next
@@ -498,4 +494,58 @@ func TestRemoteServerRefused(t *testing.T) {
 	if !paneShows(p, testShell.prompt) {
 		t.Errorf("no shell: %q", tt.Texts())
 	}
+}
+
+// On a remote machine, with no window open, a pane opens another beside
+// it, waits for it, reads what it says and closes it; the next one it
+// opens shows as the window opens.
+func TestAgentOpensPane(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	p := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the remote pane", func() bool { return !p.pending && p.term != nil && p.SID != "" })
+	a.saveNow()
+	time.Sleep(200 * time.Millisecond) // it goes to the servers
+
+	script := `set -x
+id=$(lex split down -- sh -c 'sleep 1; echo the answer is 42; exit 5')
+lex wait $id --timeout 20 > result; echo $? > code
+lex capture $id > answer
+lex close "$LEX_SESSION" 2> refused
+lex close $id
+lex split -- sleep 60 > left
+echo over > over
+`
+	if err := os.WriteFile(filepath.Join(home, "agent.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := a.hosts["test-host"].client
+	if err := c.SendEnter(p.SID, []byte("cd "+home+" && sh agent.sh"), false); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	a.closeHosts() // the window closes, and the user's computer is off
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(home, name))
+		return strings.TrimSpace(string(b))
+	}
+	for end := time.Now().Add(20 * time.Second); read("over") == "" && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if read("result") != "failed: exited with code 5" || read("code") != "4" || !strings.Contains(read("answer"), "the answer is 42") ||
+		!strings.Contains(read("refused"), "--force") || read("left") == "" {
+		t.Fatalf("result %q, code %q, answer %q, refused %q, left %q", read("result"), read("code"), read("answer"), read("refused"), read("left"))
+	}
+
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	waitFor(t, bt, "the pane it left", func() bool {
+		q := b.paneOf("test-host", read("left"))
+		return q != nil && len(q.Tab.panes()) == 2 && b.paneOf("test-host", p.SID) == q.Tab.Root.A.Pane
+	})
 }
