@@ -99,7 +99,10 @@ Windows installer, the Linux packages and the AppImage on Ubuntu, and the
 macOS disk image on a macOS runner (Apple Silicon, signed ad hoc), at the
 tag's version, and uploads them with `SHA256SUMS` to the tag's release,
 with the server for arm64 machines, which Lex downloads from there.
-When the tests or a build fail on any of the three, nothing is uploaded.
+When the tests or the build fail on Linux or Windows, nothing is uploaded.
+macOS holds up nothing: its tests only report, and when its build fails or
+GitHub has no Mac free, the release goes out without the disk image, with
+a warning in the run. Re-running the failed jobs adds it.
 When the tag has no release yet, it makes a draft: review it and publish
 it. Builds without a tag, such as pull requests and local builds, take
 `version` from `mygo.json`, so bump it now and then to keep it near the

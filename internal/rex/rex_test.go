@@ -66,12 +66,19 @@ func TestServer(t *testing.T) {
 	if !strings.Contains(out.String(), "hello") {
 		t.Fatalf("output %q", out.String())
 	}
-	time.Sleep(200 * time.Millisecond)
-	list, err := c.List()
-	if err != nil || len(list) != 1 {
-		t.Fatalf("list %+v %v", list, err)
+	// The shell starts the program after it printed, which a busy machine
+	// may take a while over.
+	var in SessionInfo
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		list, err := c.List()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("list %+v %v", list, err)
+		}
+		in = list[0]
+		if strings.EqualFold(in.Program, sleeper) || time.Now().After(deadline) {
+			break
+		}
 	}
-	in := list[0]
 	t.Logf("info %+v", in)
 	if !strings.EqualFold(in.Program, sleeper) || in.Idle || in.Cols != 100 {
 		t.Errorf("info %+v", in)
