@@ -48,7 +48,13 @@ func TestAgentStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stop := func(p *Pane) { a.client.Send(p.SID, []byte("\x03"), false) }
+	stop := func(p *Pane) {
+		t.Helper()
+		// The report comes before the sleep runs, and a ^C between them
+		// ends neither.
+		waitFor(t, tt, "the sleep", func() bool { refresh(a); return p.info.Program == "sleep" })
+		a.client.Send(p.SID, []byte("\x03"), false)
+	}
 	is := func(p *Pane, want status) {
 		t.Helper()
 		waitFor(t, tt, tabWord[want], func() bool { refresh(a); a.touch(); return a.statusOf(p) == want })
