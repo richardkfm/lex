@@ -78,8 +78,9 @@ type settings struct {
 	CursorMotion string `json:"cursorMotion,omitempty"`
 	// NoLigatures turns off the font's coding ligatures (-> != >=).
 	NoLigatures bool `json:"noLigatures,omitempty"`
-	// NoNotify keeps a long command that finishes while the window is in
-	// the background from posting a notification.
+	// NoNotify keeps programs that come to need the user out of sight, and
+	// a long command that finishes while the window is in the background,
+	// from posting a notification.
 	NoNotify bool `json:"noNotify,omitempty"`
 
 	// Animate moves panes into place as they split, close and zoom, and

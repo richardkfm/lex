@@ -27,10 +27,10 @@ tell an agent at work from one that waits for a permission.
    computer is away. *(Rex, Zellij)*
 2. **Show it**: done, in the pane's header, on the tab, where the most
    urgent state wins, and on the host chip. *(Rex, herdr, cmux)*
-3. **Notify**, S, when an agent is blocked or done out of sight, with the
-   machine's name. After a reconnect, one notification sums up what
-   happened meanwhile. *(Rex, herdr, cmux)*
-4. **Next Waiting Pane**, S: a shortcut to the pane that has waited
+3. **Notify**: done, when an agent is blocked, failed or done out of sight,
+   with the machine's name. After a reconnect, one notification sums up
+   what happened meanwhile. *(Rex, herdr, cmux)*
+4. **Next Waiting Pane**: done, a shortcut to the pane that has waited
    longest, on any machine. *(cmux, Zellij)*
 5. **Find in a pane**, S: MyGo's terminal can search already, Lex needs the
    bar and the shortcuts. *(cmux)*

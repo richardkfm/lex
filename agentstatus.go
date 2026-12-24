@@ -136,7 +136,11 @@ func waitingFor(n int) string { return fmt.Sprintf("%d waiting for you", n) }
 
 // agentsLine sums up what the programs on a host say they do.
 func (a *App) agentsLine(host string) string {
-	n := a.countStatus(host)
+	return countWords(a.countStatus(host))
+}
+
+// countWords says how many programs are in each state.
+func countWords(n map[status]int) string {
 	var parts []string
 	if n[statusBlocked] > 0 {
 		parts = append(parts, waitingFor(n[statusBlocked]))

@@ -565,7 +565,7 @@ func (s *session) info() SessionInfo {
 		in.Dir = inspect(in.PID).dir
 	}
 	s.mu.Lock()
-	if in.Idle && strings.EqualFold(in.Program, s.shell) {
+	if in.Idle && isShell(in.Program, s.shell) {
 		// The shell is back at its prompt, which not every shell marks:
 		// what ran in it, and may have crashed, does nothing more. Not at
 		// once, as a shell may report itself, before it starts a command.
@@ -574,6 +574,20 @@ func (s *session) info() SessionInfo {
 	in.Status = s.status.current()
 	s.mu.Unlock()
 	return in
+}
+
+// isShell tells whether a session's first program still is its shell, and
+// not one the shell gave its place to (exec). A shell called sh is often
+// another by its process: bash on macOS.
+func isShell(program, shell string) bool {
+	if strings.EqualFold(program, shell) {
+		return true
+	}
+	switch program {
+	case "bash", "dash", "zsh", "ksh", "ash", "busybox":
+		return shell == "sh"
+	}
+	return false
 }
 
 // shellSettles is how long after a report the shell is at its prompt for

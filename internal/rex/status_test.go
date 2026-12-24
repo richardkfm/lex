@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -148,6 +149,12 @@ func TestStatusSession(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs a POSIX shell")
 	}
+	t.Run("sh", func(t *testing.T) { testStatusSession(t, false) })
+	// As macOS's /bin/sh, which runs as bash.
+	t.Run("sh that is bash", func(t *testing.T) { testStatusSession(t, true) })
+}
+
+func testStatusSession(t *testing.T, bash bool) {
 	dir, err := os.MkdirTemp("/tmp", "rex")
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +184,16 @@ read line
 		t.Fatal(err)
 	}
 	defer c.Shutdown()
-	in, err := c.Create(CreateOptions{Command: []string{"/bin/sh"}, Dir: dir})
+	shell := "/bin/sh"
+	if bash {
+		path, err := exec.LookPath("bash")
+		if err != nil {
+			t.Skip("no bash")
+		}
+		shell = filepath.Join(dir, "sh")
+		os.WriteFile(shell, []byte("#!/bin/sh\nexec "+path+" --norc\n"), 0o755)
+	}
+	in, err := c.Create(CreateOptions{Command: []string{shell}, Dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

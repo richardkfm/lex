@@ -44,7 +44,13 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   needs you most: **!** waits for you, **×** failed, **✓** done, and a green
   dot at work. The host chip shows **!** while an agent on the active tab's
   machine waits, and its popover counts them. Done and failed go once you
-  look at the pane. The session server keeps the status, so it is right
+  look at the pane. A notification says so too, with the directory and the
+  machine, unless the pane is before you: a click shows the pane, and it
+  goes once the agent goes on. After a lost link, one sums up what happened
+  meanwhile (Settings ▸ General ▸ *Notifications* turns them off).
+  **Next Waiting Pane** (Ctrl+Shift+J, ⇧⌘J on macOS) goes to the pane that
+  has waited longest on any machine, those that can't go on without you
+  first, and pressed again to the next. The session server keeps the status, so it is right
   also after the window was closed or the link was down. There is nothing
   to turn on, but sessions of an older Lex don't have it: run **Quit and
   End All Sessions** once after upgrading, and end the sessions on your
@@ -128,8 +134,8 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   motion), Panes (pane tints), Text (fonts, text size (Ctrl+= Ctrl+-
   Ctrl+0), line spacing, the cursor's shape and blinking, the animated
   cursor, ligatures, the Oh My Posh prompt), and General
-  (the notification of a long command finishing in the background). They show in every
-  pane at once and are kept in `settings.json`, in the data directory.
+  (notifications of agents that need you and of long commands finishing
+  in the background). They show in every pane at once and are kept in `settings.json`, in the data directory.
 - **An animated cursor**, off unless asked for (Settings ▸ Text): *Glide*
   slides the cursor from cell to cell on the panes' curve, with a
   tapering streak when it jumps; *Phosphor* has it ride a spring and

@@ -74,7 +74,8 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	registerFonts()
 	// No app runs to take the appearance.
 	setThemeSource = func(mygo.ThemeSource) {}
-	a := &App{client: client}
+	// Nor to show notifications.
+	a := &App{client: client, showNote: func(note) func() { return func() {} }}
 	a.newTab("", os.TempDir())
 	tt := ui.NewTester(a.view, 1000, 620)
 	return a, tt
@@ -393,7 +394,7 @@ func TestSettingsPanel(t *testing.T) {
 	if got := tt.OpenedURLs(); !slices.Equal(got, []string{repoURL}) {
 		t.Errorf("the GitHub link opened %q", got)
 	}
-	click("Done notifications")
+	click("Notifications")
 	want := settings{FontSize: defaultFontSize + 1, LineHeight: 1.2, Cursor: "bar", NoBlink: true, NoLigatures: true, NoNotify: true}
 	if !reflect.DeepEqual(prefs, want) {
 		t.Fatalf("settings after the clicks: %+v, want %+v", prefs, want)
