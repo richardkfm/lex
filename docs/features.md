@@ -70,6 +70,9 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
 - **Files and screenshots**: files dropped or pasted on a remote pane, and
   images pasted there, go to its machine, and Lex types their paths
   ([more](remote.md#files-and-screenshots)).
+- **Port forwarding**: ports of a remote machine open on this computer's
+  localhost, from a link in a pane or the host chip
+  ([more](remote.md#ports)).
 - **Command palette** (Ctrl+Shift+P, or the ⚡ button): every command, and
   every pane to jump to, fuzzy-matched.
 - **Six themes**, each coloring the window, the panes and the terminals'
