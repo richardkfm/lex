@@ -67,6 +67,9 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   or ↓ to newer, Esc closes the bar. Ctrl+Shift+G (⌘G and ⇧⌘G) goes on from
   the terminal. A program that fills the screen, as vim, keeps no
   scrollback, so there it finds only what shows.
+- **Files and screenshots**: files dropped or pasted on a remote pane, and
+  images pasted there, go to its machine, and Lex types their paths
+  ([more](remote.md#files-and-screenshots)).
 - **Command palette** (Ctrl+Shift+P, or the ⚡ button): every command, and
   every pane to jump to, fuzzy-matched.
 - **Six themes**, each coloring the window, the panes and the terminals'
