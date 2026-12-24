@@ -36,6 +36,19 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   orange dot marks a pane whose program finished or rang the bell out of
   sight. When the window is in the background, a long command finishing
   posts a notification.
+- **Agent status.** Claude Code, Codex and other programs that speak the
+  [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+  (OSC 7501) tell Lex what they do. The pane's header says when one waits
+  for your permission, an answer or a login, is done or failed, and its
+  tooltip what for (*approve Bash: npm test*). The tab shows the pane that
+  needs you most: **!** waits for you, **×** failed, **✓** done, and a green
+  dot at work. The host chip shows **!** while an agent on the active tab's
+  machine waits, and its popover counts them. Done and failed go once you
+  look at the pane. The session server keeps the status, so it is right
+  also after the window was closed or the link was down. There is nothing
+  to turn on, but sessions of an older Lex don't have it: run **Quit and
+  End All Sessions** once after upgrading, and end the sessions on your
+  remote machines.
 - **Tab icons** stack the tiles of a tab's programs, the focused pane's in
   front, as Rex does: little rimmed cards in their programs' colors, the
   others peeking out behind. Tabs reorder by dragging, rename by double-click, and

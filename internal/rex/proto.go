@@ -112,6 +112,8 @@ type SessionInfo struct {
 	Rows       int       `json:"rows"`
 	// Alternate tells that a full-screen program shows its screen.
 	Alternate bool `json:"alternate,omitempty"`
+	// Status is what the program says it does, for one that tells.
+	Status *ProgramStatus `json:"status,omitempty"`
 }
 
 // Hello is the server's answer to "hello".

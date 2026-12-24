@@ -1016,6 +1016,14 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 			if was.Dir != in.Dir {
 				a.changed()
 			}
+			if st := in.Status; st != nil && (st.State == rex.StateDone || st.State == rex.StateError) &&
+				ti == a.active && t.Focus == p && a.focusedWin() {
+				// The user looks at it.
+				p.info.Status = nil
+				if c := a.clientOf(p); c != nil {
+					go c.Seen(p.SID)
+				}
+			}
 		}
 	}
 	if a.saveDue && time.Since(a.lastSave) > time.Second {

@@ -385,6 +385,15 @@ func (s *Server) do(req Request) (any, error) {
 			return nil, err
 		}
 		return ss.capture(req.Lines, req.All), nil
+	case "seen":
+		ss, err := s.session(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		ss.mu.Lock()
+		ss.status.see(time.Now())
+		ss.mu.Unlock()
+		return nil, nil
 	case "authorize":
 		return nil, authorize(string(req.Data))
 	case "shutdown":

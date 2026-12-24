@@ -21,12 +21,12 @@ pull request, **M** a few, **L** a project of phases.
 Today Lex shows that a program prints, finished or rang the bell. It can't
 tell an agent at work from one that waits for a permission.
 
-1. **Read program status (OSC 7501)**, M. Programs report `working`,
-   `blocked`, `done`, `idle` or `error`; Claude Code and Codex are listed as
-   sending it. The session server reads it and answers the query, so that
-   the state is kept on the machine while your computer is away. *(Rex, Zellij)*
-2. **Show it**, S: in the pane's header, on the tab, where the most urgent
-   state wins, and on the host chip. *(Rex, herdr, cmux)*
+1. **Read program status (OSC 7501)**: done. Programs report `working`,
+   `blocked`, `done`, `idle` or `error`. The session server reads it and
+   answers the query, so that the state is kept on the machine while your
+   computer is away. *(Rex, Zellij)*
+2. **Show it**: done, in the pane's header, on the tab, where the most
+   urgent state wins, and on the host chip. *(Rex, herdr, cmux)*
 3. **Notify**, S, when an agent is blocked or done out of sight, with the
    machine's name. After a reconnect, one notification sums up what
    happened meanwhile. *(Rex, herdr, cmux)*
@@ -123,9 +123,10 @@ Remote sessions are tested automatically, but these need real machines:
 - [ ] A saved machine with a color and *Open at launch*, after a restart.
 - [ ] The fixes of 0.12.0 on a real Windows computer: a stalled window, a
   lost server, a dropped link.
-- [ ] That Claude Code and Codex, as installed on a remote machine, send
-  OSC 7501. 0.13 rests on it; if they don't, reading their screens, as
-  herdr does, is the fallback, at the price of rules to maintain.
+- [x] That Claude Code sends OSC 7501: 2.1.357 does, once the terminal
+  answered its query.
+- [ ] That Codex does, and that both do in panes on Windows, whose console
+  stands between them and Lex.
 
 ## Sources
 

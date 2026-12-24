@@ -41,7 +41,9 @@ A command names a pane in one of these ways:
 
 `list` tells where each pane is from the one it runs in (`here`, `left`,
 `right`…), and `fullscreen` for a program that shows the alternate
-screen, as Codex, vim or htop do: their screen has no scrollback, so that
+screen, as Codex, vim or htop do (and after `running` what the program
+says of itself, if it does: `idle`, `working`, `blocked`, `done` or
+`error`; `--json` has the whole of it in `status`): their screen has no scrollback, so that
 `capture` reads only what they show now. A long line is one line in
 `capture`, however many rows it wraps to. `send --paste` sends text in
 the brackets of a paste when the program asked for them, so that Claude

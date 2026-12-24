@@ -60,6 +60,11 @@ Text sent with `--enter` to a pane that runs a shell runs there as a command:
 send to a shell only what the user asked to run, and look at `lex list`'s
 PROGRAM first when unsure what a pane runs.
 
+After `running`, `lex list` shows what an agent says of itself: `working`,
+`idle` or `done` when it takes a new message, `error`, or `blocked` when it
+waits for the user. Tell the user of a blocked one, and answer its question
+or permission prompt only when the user asked you to.
+
 ## When lex does not answer as Lex
 
 - On Linux, `/usr/bin/lex` may be flex's. When `lex help` does not print
