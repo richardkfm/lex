@@ -39,6 +39,7 @@ var (
 	cmdEqualize    = command{Title: "Equalize Panes", Accel: "CmdOrCtrl+Ctrl+=", Keys: "⌃⌘=", Run: func(a *App) { a.equalize() }}
 	cmdNextTab     = command{Title: "Next Tab", Accel: "CmdOrCtrl+Shift+]", Keys: "⇧⌘]", Other: shortcut{ui.Ctrl, ui.KeyPageDown}, Run: func(a *App) { a.cycleTab(1) }}
 	cmdPrevTab     = command{Title: "Previous Tab", Accel: "CmdOrCtrl+Shift+[", Keys: "⇧⌘[", Other: shortcut{ui.Ctrl, ui.KeyPageUp}, Run: func(a *App) { a.cycleTab(-1) }}
+	cmdNextWaiting = command{Title: "Next Waiting Pane", Accel: "CmdOrCtrl+Shift+J", Keys: "⇧⌘J", Other: ctrlShift(ui.KeyJ), Run: func(a *App) { a.nextWaiting() }}
 	cmdRenameTab   = command{Title: "Rename Tab…", Accel: "CmdOrCtrl+Shift+R", Keys: "⇧⌘R", Other: ctrlShift(ui.KeyR), Run: func(a *App) { a.startRename() }}
 	cmdPalette     = command{Title: "Command Palette…", Accel: "CmdOrCtrl+Shift+P", Keys: "⇧⌘P", Other: ctrlShift(ui.KeyP), Run: func(a *App) { a.openPalette() }, Hidden: true}
 	cmdPalette2    = command{Title: "Go to Pane…", Accel: "CmdOrCtrl+P", Keys: "⌘P", Run: func(a *App) { a.openPalette() }, Hidden: true}
@@ -66,7 +67,7 @@ var (
 // the themes last.
 var paletteCommands = append([]*command{
 	&cmdNewTab, &cmdNewTabOnHost, &cmdSplitRight, &cmdSplitDown, &cmdZoom, &cmdEqualize, &cmdClosePane, &cmdCloseTab,
-	&cmdNextTab, &cmdPrevTab, &cmdRenameTab,
+	&cmdNextTab, &cmdPrevTab, &cmdNextWaiting, &cmdRenameTab,
 	&cmdFocusLeft, &cmdFocusRight, &cmdFocusUp, &cmdFocusDown,
 	&cmdGrowLeft, &cmdGrowRight, &cmdGrowUp, &cmdGrowDown,
 	&cmdSettings, &cmdBigger, &cmdSmaller, &cmdActualSize, &cmdTints,
@@ -150,7 +151,7 @@ func (a *App) menu() *mygo.Menu {
 			a.run(cmd)
 		}}
 	}
-	tabItems := []*mygo.MenuItem{item(&cmdNextTab), item(&cmdPrevTab), mygo.Separator()}
+	tabItems := []*mygo.MenuItem{item(&cmdNextTab), item(&cmdPrevTab), item(&cmdNextWaiting), mygo.Separator()}
 	for i := 1; i <= 9; i++ {
 		i := i
 		accel := fmt.Sprintf("CmdOrCtrl+%d", i)

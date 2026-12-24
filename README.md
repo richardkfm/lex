@@ -27,6 +27,9 @@ Lex and `lex send` are real; the two sessions are staged.*
 - **Program activity**: headers and tabs name what runs in each pane, dots
   mark output, finished commands and bells, and a long command finishing
   in the background posts a notification.
+- **Agent status**: Lex shows when Claude Code or Codex waits for you, is
+  done or failed, on any machine, notifies you when you aren't looking, and
+  Ctrl+Shift+J takes you there.
 - **Addressable panes**: `lex list`, `send`, `send-key` and `capture` let
   a script or an agent drive a pane, named by its ID, by where it is
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…), and a
@@ -76,6 +79,7 @@ palette. More in [Install](docs/install.md).
 | Alt+arrows | Focus the pane in that direction |
 | Alt+Shift+arrows | Move the nearest divider |
 | Ctrl+Shift+1…9, Ctrl+PageUp/PageDown, Ctrl+Tab | Switch tabs |
+| Ctrl+Shift+J | Next pane waiting for you |
 | Ctrl+Shift+R | Rename tab |
 | Ctrl+Shift+P | Command palette |
 | Ctrl+Shift+K | Clear |

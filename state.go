@@ -76,6 +76,11 @@ type Pane struct {
 	// attention marks a pane that rang the bell or whose program finished
 	// while it was out of sight; seen clears it.
 	attention bool
+	// told is since when the program needed the user, the last time Lex
+	// took note, and retract takes back the notification of it, if one
+	// shows (notify.go).
+	told    time.Time
+	retract func()
 	// card is the pane's card in its tab's box, while it shows, and
 	// inner how large its content was the last time it was not moving,
 	// which it keeps while it moves.
@@ -131,6 +136,8 @@ type App struct {
 	saveDue      bool
 	lastSave     time.Time
 	quitting     bool
+	// showNote shows notifications in place of the system, in tests.
+	showNote     func(note) (retract func())
 	lastSnapshot string
 	title        string
 
@@ -261,6 +268,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		}
 		return
 	}
+	if st := p.info.Status; needsUser(st) {
+		p.told = st.Since // the window opens showing it
+	}
 	p.stream = a.clientOf(p).Stream(p.SID, cols, rows)
 	p.stream.OnData = func(int) { a.printed(p) }
 	// The terminal's callbacks change the state on the main thread.
@@ -287,7 +297,12 @@ func (a *App) attach(p *Pane, cols, rows int) {
 			if title == "" {
 				title = "Lex"
 			}
-			mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body}).Show()
+			update(func() {
+				if p.info.Status != nil && !prefs.NoNotify {
+					return // Lex notifies of what it reports: not twice
+				}
+				a.notify(note{title: title, body: body, pane: p})
+			})
 		},
 		OnExit: func(int) {
 			update(func() {
@@ -419,6 +434,9 @@ func (a *App) closePane(p *Pane) {
 		return
 	}
 	p.closed = true
+	if p.retract != nil {
+		p.retract()
+	}
 	if p.term != nil {
 		p.term.Close()
 	}
@@ -983,6 +1001,7 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 // apply takes what the server of a host said of its sessions, and tells
 // whether it changed what a pane shows.
 func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
+	var news []*Pane
 	for ti, t := range a.tabs {
 		for _, p := range t.panes() {
 			if p.host != host || p.pending {
@@ -1004,20 +1023,18 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 				if !seen {
 					p.attention = true
 				}
-				if !prefs.NoNotify && !a.focusedWin() && time.Since(was.LastInput) > 8*time.Second {
-					prog := programOf(was.Program)
-					n := mygo.NewNotification(mygo.NotificationOptions{
-						Title: prog.Name + " finished",
-						Body:  "in " + p.shortDir(in.Dir),
-					})
-					n.Show()
+				if !prefs.NoNotify && !a.focusedWin() && time.Since(was.LastInput) > 8*time.Second && !needsUser(in.Status) {
+					a.notify(note{title: programOf(was.Program).Name + " finished", body: "in " + p.place(), pane: p})
 				}
 			}
 			if was.Dir != in.Dir {
 				a.changed()
 			}
+			if a.newsOf(p, in.Status) {
+				news = append(news, p)
+			}
 			if st := in.Status; st != nil && (st.State == rex.StateDone || st.State == rex.StateError) &&
-				ti == a.active && t.Focus == p && a.focusedWin() {
+				t.Focus == p && a.inView(p) {
 				// The user looks at it.
 				p.info.Status = nil
 				if c := a.clientOf(p); c != nil {
@@ -1026,6 +1043,7 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 			}
 		}
 	}
+	a.tell(host, news)
 	if a.saveDue && time.Since(a.lastSave) > time.Second {
 		a.save()
 	}

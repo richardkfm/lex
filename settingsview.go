@@ -91,7 +91,7 @@ func (a *App) settingsPanel() {
 		case "machines":
 			a.machineSettings()
 		case "general":
-			a.toggleRow("Done notifications", "When a long command finishes in the background",
+			a.toggleRow("Notifications", "When an agent needs you or a long command finishes, out of sight",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
 			a.separator()
 			a.agentSettings()
