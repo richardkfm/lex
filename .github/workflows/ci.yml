@@ -5,8 +5,10 @@ name: CI
 # session server Lex puts on other machines (tools/remoteserver). The
 # release workflow calls it with release: true, which builds them at the
 # tag's version and uploads them to the tag's release, with the server
-# for arm64 machines that Lex downloads from there. A release goes out
-# only when the tests and builds pass on all three.
+# for arm64 machines that Lex downloads from there. A release needs the
+# tests on Linux and Windows and their build to pass. macOS holds up
+# nothing: its tests only report, and without its build, a release goes
+# out without the disk image.
 
 on:
   push:
@@ -66,8 +68,8 @@ jobs:
             exit 1
           fi
 
-  # A job of its own, for the macOS build to wait on; a failure here holds
-  # up the release as one on Windows or Linux does.
+  # On its own, and nothing waits for it: GitHub has no macOS runner free
+  # at times, and that, or a failure here, holds up no build or release.
   test-macos:
     name: Test (macos-latest)
     runs-on: macos-latest # Apple Silicon
@@ -183,7 +185,7 @@ jobs:
 
   build-macos:
     name: Build macOS (arm64)
-    needs: [test-macos, remote-server]
+    needs: remote-server
     runs-on: macos-latest # Apple Silicon, and hdiutil for the disk image
     steps:
       - uses: actions/checkout@v7
@@ -228,12 +230,13 @@ jobs:
           if-no-files-found: error
 
   # Collects the packages of both builds, writes their checksums and
-  # uploads them to the tag's release. It runs only when both builds, and
-  # so the tests on all three systems, passed.
+  # uploads them to the tag's release. It waits for the macOS build to
+  # end, and goes on without the disk image when there is none. Re-running
+  # the failed jobs later adds it.
   release:
     name: Upload to the release
     needs: [build, build-macos]
-    if: inputs.release
+    if: always() && inputs.release && needs.build.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -242,6 +245,7 @@ jobs:
           name: lex-packages
           path: dist/
       - uses: actions/download-artifact@v8
+        if: needs.build-macos.result == 'success'
         with:
           name: lex-macos
           path: dist/
@@ -250,6 +254,9 @@ jobs:
         with:
           name: lex-remote-arm64
           path: dist/
+      - name: Without macOS
+        if: needs.build-macos.result != 'success'
+        run: echo "::warning::There is no macOS build, so this release has no disk image. Re-run the failed jobs to add it."
       - name: Write the checksums
         run: |
           (cd dist && sha256sum * > SHA256SUMS)
