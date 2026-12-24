@@ -586,6 +586,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 					a.focusable(t, p, tv)
 				})
 				a.findBar(t, p)
+				a.uploadBar(p)
 				a.hostOverlay(p)
 			})
 		})

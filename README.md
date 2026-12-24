@@ -24,6 +24,10 @@ Lex and `lex send` are real; the two sessions are staged.*
   Lex puts its session server there, so programs keep running when the
   link drops, and the panes come back with their screens when it returns
   ([more](docs/remote.md)).
+- **Files and screenshots**: drop a file on a remote pane or paste a
+  screenshot, and Lex sends it to that machine and types its path, so
+  Claude Code there attaches it
+  ([more](docs/remote.md#files-and-screenshots)).
 - **Program activity**: headers and tabs name what runs in each pane, dots
   mark output, finished commands and bells, and a long command finishing
   in the background posts a notification.

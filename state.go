@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/rex"
@@ -81,6 +82,8 @@ type Pane struct {
 	// shows (notify.go).
 	told    time.Time
 	retract func()
+	// uploads are the files on their way to its machine (upload.go).
+	uploads []*upload
 	// find is the pane's find bar (find.go).
 	find finder
 	// card is the pane's card in its tab's box, while it shows, and
@@ -278,7 +281,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	// The terminal's callbacks change the state on the main thread.
 	update := a.update
 	light, dark := termThemes()
-	term, err := terminal.New(terminal.Options{
+	opts := terminal.Options{
 		Conn:          p.stream,
 		Font:          termFont,
 		Theme:         light,
@@ -328,7 +331,13 @@ func (a *App) attach(p *Pane, cols, rows int) {
 				}
 			})
 		},
-	})
+	}
+	if p.host != "" {
+		// Files and images of this computer go to the pane's first.
+		opts.OnPaste = func(d transfer.Data) bool { return a.takePaste(p, d) }
+		opts.OnDrop = func(paths []string) bool { return a.takeDrop(p, paths) }
+	}
+	term, err := terminal.New(opts)
 	if err != nil {
 		log.Printf("terminal: %v", err)
 		a.err = err.Error()
@@ -441,6 +450,9 @@ func (a *App) closePane(p *Pane) {
 	p.closed = true
 	if p.retract != nil {
 		p.retract()
+	}
+	for _, u := range p.uploads {
+		u.cancel()
 	}
 	if p.term != nil {
 		p.term.Close()
