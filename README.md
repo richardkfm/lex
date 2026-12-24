@@ -28,6 +28,9 @@ Lex and `lex send` are real; the two sessions are staged.*
   screenshot, and Lex sends it to that machine and types its path, so
   Claude Code there attaches it
   ([more](docs/remote.md#files-and-screenshots)).
+- **Port forwarding**: Ctrl+click a `localhost` link in a remote pane, or
+  pick a port from the host chip, and that machine's dev server opens in
+  your browser ([more](docs/remote.md#ports)).
 - **Program activity**: headers and tabs name what runs in each pane, dots
   mark output, finished commands and bells, and a long command finishing
   in the background posts a notification.

@@ -204,6 +204,13 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 	}
+	if a.Op == "forward" {
+		var f forwardStart
+		if err := json.Unmarshal(first, &f); err == nil {
+			serveForward(conn, f.Port)
+			return
+		}
+	}
 	s.control(conn, r, first)
 }
 
@@ -230,8 +237,9 @@ func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
 	for {
 		var req Request
 		if err := json.Unmarshal(line, &req); err == nil {
-			// Kills wait for the session to end: answer them aside.
-			if req.Op == "kill" {
+			// Kills wait for the session to end, and finding who listens
+			// on the ports reads all of /proc: answer them aside.
+			if req.Op == "kill" || req.Op == "ports" {
 				go func() { reply(s.request(req)) }()
 			} else {
 				reply(s.request(req))
@@ -401,6 +409,8 @@ func (s *Server) do(req Request) (any, error) {
 		ss.status.see(time.Now())
 		ss.mu.Unlock()
 		return nil, nil
+	case "ports":
+		return listPorts(), nil
 	case "authorize":
 		return nil, authorize(string(req.Data))
 	case "shutdown":

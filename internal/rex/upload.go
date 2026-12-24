@@ -171,10 +171,7 @@ func (c *Client) Upload(ctx context.Context, name string, size int64, r io.Reade
 			return a, err
 		}
 		if a.Error != "" {
-			if strings.HasPrefix(a.Error, "unknown op") {
-				return a, ErrNoUpload
-			}
-			return a, errors.New(a.Error)
+			return a, olderServer(errors.New(a.Error), ErrNoUpload)
 		}
 		return a, nil
 	}

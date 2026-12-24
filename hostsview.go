@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -101,6 +102,11 @@ func (a *App) hostCommands(match func(string) bool) []paletteItem {
 		if hc.status.State == remote.Stopped && hc.status.Auth {
 			add("Log In to "+name, func() { a.logIn(name) })
 			add("Log In to "+name+" in a Terminal…", func() { a.loginHost(name) })
+		}
+		for _, f := range hc.forwards {
+			port := strconv.Itoa(f.port)
+			add("Open Port "+port+" of "+name, func() { a.browsePort(name, f.port) })
+			add("Stop Forwarding Port "+port+" of "+name, func() { a.stopPort(hc, f) })
 		}
 		add("Disconnect from "+name, func() { a.disconnectHost(name) })
 		add("End All Sessions on "+name, func() { a.endHost(name) })
@@ -344,6 +350,11 @@ func (a *App) remotePanel(name string) {
 		row("Sessions", fmt.Sprintf("%d open here", sessions))
 		row("Agents", a.agentsLine(name))
 	})
+	if hc != nil && hc.usable() {
+		ui.Divider()
+		a.portsPanel(hc)
+		ui.Divider()
+	}
 	ui.Text("Sessions run on "+name+": they go on when the network goes, the computer sleeps or Lex quits, and their panes come back as Lex connects again.").
 		Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.LineHeight(1.35))
 	ui.Row().Style(s.Gap(8)).Children(func() {
