@@ -42,8 +42,9 @@ laptop slept in between.
 
 1. **Files and screenshots**: done. Drop a file on a remote pane or paste an
    image, and Lex uploads it over its link and types the path. *(Rex, cmux)*
-2. **Port forwarding**, M: open a dev server of the machine on localhost,
-   from the host chip, over the same link; it returns with the link. *(Rex)*
+2. **Port forwarding**: done. Open a dev server of the machine on localhost,
+   from the host chip or its link in a pane, over the same link; it returns
+   with the link. *(Rex)*
 
 **Done when** you paste a screenshot into Claude Code on a remote machine
 and open the page it changed in your own browser, without `scp` or

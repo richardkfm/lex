@@ -336,6 +336,8 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		// Files and images of this computer go to the pane's first.
 		opts.OnPaste = func(d transfer.Data) bool { return a.takePaste(p, d) }
 		opts.OnDrop = func(paths []string) bool { return a.takeDrop(p, paths) }
+		// Its localhost is reached through a port here.
+		opts.OpenLink = func(link string) bool { return a.openLink(p, link) }
 	}
 	term, err := terminal.New(opts)
 	if err != nil {

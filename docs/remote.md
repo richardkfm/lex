@@ -112,6 +112,36 @@ computer. Nothing is submitted: you press Enter.
 - A machine whose sessions started under an older Lex takes no files yet.
   Lex says so; it works once you ended the sessions there.
 
+## Ports
+
+A dev server on the machine listens on that machine's `localhost`, which
+your browser can't reach. Lex opens its port on this computer, over the
+same link:
+
+- **From a link**: Ctrl+click (⌘+click on macOS) the address a program
+  printed in a remote pane, as `http://localhost:5173/`. Lex forwards the
+  port and opens the page in your browser. It takes `localhost`,
+  `127.0.0.1`, `0.0.0.0` and `[::1]`; other links open as they are.
+- **From the host chip**: its popover lists the ports programs listen on
+  there. **Open** forwards one and opens your browser, **Forward** only
+  forwards it, as for a database, and **Stop** ends that. For a port that
+  isn't listed, type its number.
+
+No port opens unless you ask. One you opened stays: it works again when the
+link returns, and Lex opens it again as it connects to that machine, also
+after a restart, until you **Stop** it. **Disconnect**, or closing the last
+tab on the machine, closes its ports meanwhile.
+
+The port has the same number here, so `localhost` addresses inside the page
+work. When a program on this computer has that number, Lex takes the next
+free one, and the popover shows both (`5173 → :5174`). Ports below 1024 may
+move up by 8000, as 80 to 8080.
+
+Only this computer reaches a forwarded port, not others on your network, but
+every program and user on it can, as with `ssh -L`. A machine whose sessions
+started under an older Lex forwards nothing until you ended the sessions
+there.
+
 ## When the link drops
 
 Lex pings the other machine every 10 seconds, and takes the link for lost
