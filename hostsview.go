@@ -342,6 +342,7 @@ func (a *App) remotePanel(name string) {
 			row("Server", fmt.Sprintf("pid %d · up %s", hc.hello.PID, roundDur(time.Since(hc.hello.Started))))
 		}
 		row("Sessions", fmt.Sprintf("%d open here", sessions))
+		row("Agents", a.agentsLine(name))
 	})
 	ui.Text("Sessions run on "+name+": they go on when the network goes, the computer sleeps or Lex quits, and their panes come back as Lex connects again.").
 		Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.LineHeight(1.35))

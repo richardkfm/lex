@@ -293,6 +293,9 @@ func paneState(s rex.SessionInfo) string {
 		st = append(st, "idle")
 	default:
 		st = append(st, "running")
+		if s.Status != nil {
+			st = append(st, s.Status.State)
+		}
 	}
 	if s.Alternate {
 		st = append(st, "fullscreen")

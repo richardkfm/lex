@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"lex/internal/rex"
 )
 
 const (
@@ -764,11 +766,33 @@ const (
 	statusRunning                 // a program printing
 	statusQuiet                   // a program running quietly
 	statusAttention               // done or ringing out of sight
+	// What a program says of itself (rex.ProgramStatus).
+	statusWorking
+	statusDone
+	statusFailed
+	statusBlocked // it waits for the user
 )
 
 func (a *App) statusOf(p *Pane) status {
+	st := p.reported()
+	if st != nil {
+		switch st.State {
+		case rex.StateBlocked:
+			return statusBlocked
+		case rex.StateError:
+			return statusFailed
+		case rex.StateDone:
+			return statusDone
+		case rex.StateWorking:
+			// Whatever rang or finished before, it needs nobody now.
+			return statusWorking
+		}
+	}
 	if p.attention {
 		return statusAttention
+	}
+	if st != nil {
+		return statusQuiet // idle, whatever it prints as the user types
 	}
 	if p.info.Idle || p.info.Program == "" || programOf(p.info.Program).Shell {
 		return statusIdle
@@ -780,20 +804,40 @@ func (a *App) statusOf(p *Pane) status {
 }
 
 // activityBadge shows what a pane does: a pulse while its program
-// prints, a dot when it asks for attention.
+// prints or says it works, a dot when it asks for attention, and a word
+// when it says it is blocked, done or failed.
 func (a *App) activityBadge(p *Pane) {
 	type badge struct {
-		st   status
-		dark bool
+		st        status
+		word, tip string
+		dark      bool
 	}
-	ui.DynamicOn(func() badge { a.watch(); return badge{a.statusOf(p), a.dark()} }, func(b badge) {
+	ui.DynamicOn(func() badge {
+		a.watch()
+		word, tip := statusWords(p.reported())
+		return badge{a.statusOf(p), word, tip, a.dark()}
+	}, func(b badge) {
 		k := colorsFor(b.dark)
 		switch b.st {
+		case statusBlocked, statusFailed, statusDone:
+			a.statusChip(b.word, b.tip, statusColor(k, b.st))
+		case statusWorking:
+			activityDot(k.busy, 6).Tooltip(b.tip)
 		case statusRunning:
 			activityDot(k.busy, 6)
 		case statusAttention:
 			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(k.attention), s.Margin(0, 0, 0, 2)).Tooltip("Needs attention")
 		}
+	})
+}
+
+// statusChip says in a pane's header what its program says of itself, in
+// a pill of the state's color.
+func (a *App) statusChip(word, tip string, col s.Color) {
+	ui.Row().Style(s.Height(18), s.Padding(0, 7), s.Margin(0, 0, 0, 2), s.Align(s.Center), s.Radius(9), s.NoShrink(true),
+		s.Background(col.Alpha(0.18)), s.BorderWidth(1), s.BorderColor(col.Alpha(0.55))).Label(tip).Tooltip(tip).Children(func() {
+		ui.Text(word).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true),
+			s.TextColor(func() s.Color { return a.k().text }))
 	})
 }
 

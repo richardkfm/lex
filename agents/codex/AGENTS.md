@@ -27,5 +27,8 @@ lex help                           # the usage
   arrived; when it still waits in the prompt, `lex send-key <pane> Enter`.
 - Text sent with `--enter` to a pane that runs a shell runs there as a
   command: send to a shell only what the user asked to run.
+- After `running`, `lex list` shows what an agent says of itself: `working`,
+  `idle`, `done`, `error`, or `blocked` when it waits for the user. Answer a
+  blocked one's question or permission prompt only when the user asked you to.
 - When `lex help` does not print Lex's usage (on Linux `/usr/bin/lex` may be
   flex's), run `"$LEX_BIN"` with the same arguments.

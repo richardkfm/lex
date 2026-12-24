@@ -44,7 +44,13 @@ func (a *App) hostChip() {
 				return s.Background(k.hover)
 			}
 			return s.Hover(s.Background(k.hover))
-		})).Role(ui.RoleButton).Label(func() string { name, _, _ := host(); return "Host " + name })
+		})).Role(ui.RoleButton).Label(func() string {
+		name, _, _ := host()
+		if n := a.blockedOn(a.shownHost()); n > 0 {
+			name += ", " + waitingFor(n)
+		}
+		return "Host " + name
+	})
 	chip.OnClick(func() { a.hostOpen.Set(!a.hostOpen.Peek()) })
 	chip.Children(func() {
 		ui.Icon(func() *ui.SVG { _, _, glyph := host(); return icon(glyph) }).Style(s.Width(18), s.Height(18),
@@ -56,6 +62,12 @@ func (a *App) hostChip() {
 				ui.Text(func() string { _, model, _ := host(); return model }).Style(s.FontSize(11.5),
 					s.TextColor(func() s.Color { return a.k().textFaint }), s.SingleLine(true))
 			})
+		})
+		type mark struct{ blocked, dark bool }
+		ui.DynamicOn(func() mark { a.watch(); return mark{a.blockedOn(a.shownHost()) > 0, a.dark()} }, func(m mark) {
+			if m.blocked {
+				statusMark(colorsFor(m.dark), statusBlocked)
+			}
 		})
 	})
 	ui.PopoverBase(chip, a.hostOpen, func(panel ui.Element) {
@@ -126,6 +138,7 @@ func (a *App) hostPanel(name, glyph string) {
 	ui.Column().Style(s.Gap(7)).Children(func() {
 		row("Server", fmt.Sprintf("pid %d · up %s", a.hello.PID, roundDur(time.Since(a.hello.Started))))
 		row("Sessions", fmt.Sprintf("%d open, %d running a program", sessions, running))
+		row("Agents", a.agentsLine(""))
 	})
 	ui.Text("Sessions live in the server: quit Lex and they keep running, and come back as they were when it opens again.").
 		Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.LineHeight(1.35))

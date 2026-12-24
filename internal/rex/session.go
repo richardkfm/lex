@@ -40,6 +40,7 @@ type session struct {
 	vt         *vt.Terminal
 	output     uint64
 	modes      modes
+	status     statuses
 	bells      atomic.Int64
 	clients    map[*attached]struct{}
 	lastOutput time.Time
@@ -50,6 +51,8 @@ type session struct {
 	exitedAt   time.Time
 	cols, rows int
 	done       chan struct{}
+	// replies holds the answers to the program under way (answer).
+	replies chan struct{}
 }
 
 // attached is a connection attached to a session, whose output a
@@ -149,9 +152,10 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		id: id, shell: name, created: time.Now(), p: p,
 		clients: map[*attached]struct{}{},
 		cols:    cols, rows: rows, done: make(chan struct{}),
+		replies: make(chan struct{}, 8),
 	}
 	// What the emulator would answer programs is dropped: the windows'
-	// terminals answer them.
+	// terminals answer them, but for the status protocol (status.go).
 	term, err := vt.New(cols, rows, scrollback, func() { s.bells.Add(1) })
 	if err != nil {
 		p.hangup()
@@ -248,6 +252,7 @@ func (s *session) read() {
 			s.modes.feed(data)
 			s.output += uint64(n)
 			s.lastOutput = time.Now()
+			asked := s.status.feed(data, s.lastOutput)
 			var full []byte
 			for a := range s.clients {
 				p := data
@@ -263,10 +268,27 @@ func (s *session) read() {
 				}
 			}
 			s.mu.Unlock()
+			if asked > 0 {
+				s.answer(statusReply)
+			}
 		}
 		if err != nil {
 			return
 		}
+	}
+}
+
+// answer writes the server's own answer to the program. It does not wait,
+// as the program may read it only once more of its output was read, and
+// drops the answers of a program that asks on and reads none.
+func (s *session) answer(reply string) {
+	select {
+	case s.replies <- struct{}{}:
+		go func() {
+			s.p.write([]byte(reply))
+			<-s.replies
+		}()
+	default:
 	}
 }
 
@@ -524,6 +546,7 @@ func (s *session) info() SessionInfo {
 	if in.Exited {
 		return in
 	}
+	asOf := time.Now()
 	fg := s.p.foreground()
 	if fg <= 0 {
 		fg = in.PID
@@ -541,8 +564,21 @@ func (s *session) info() SessionInfo {
 	if in.Dir == "" && !in.Idle {
 		in.Dir = inspect(in.PID).dir
 	}
+	s.mu.Lock()
+	if in.Idle && strings.EqualFold(in.Program, s.shell) {
+		// The shell is back at its prompt, which not every shell marks:
+		// what ran in it, and may have crashed, does nothing more. Not at
+		// once, as a shell may report itself, before it starts a command.
+		s.status.drop(asOf.Add(-shellSettles))
+	}
+	in.Status = s.status.current()
+	s.mu.Unlock()
 	return in
 }
+
+// shellSettles is how long after a report the shell is at its prompt for
+// what made the report to have ended.
+const shellSettles = time.Second
 
 // LibraryPath is the libghostty-vt the server loads, which the app sets
 // from where MyGo's terminal finds it; when empty, the server takes the

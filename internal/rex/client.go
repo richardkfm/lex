@@ -402,6 +402,10 @@ func (c *Client) Resize(sid string, cols, rows int) error {
 	return c.call(Request{Op: "resize", SID: sid, Cols: cols, Rows: rows}, nil)
 }
 
+// Seen tells the server that the user saw that a session's program is done
+// or failed (SessionInfo.Status), for every window to show.
+func (c *Client) Seen(sid string) error { return c.call(Request{Op: "seen", SID: sid}, nil) }
+
 func (c *Client) Layout() (json.RawMessage, error) {
 	var l json.RawMessage
 	err := c.call(Request{Op: "getLayout"}, &l)

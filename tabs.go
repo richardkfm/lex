@@ -96,6 +96,9 @@ func (a *App) tabItem(t *Tab) {
 		Label(func() string {
 			a.watch()
 			name, detail := t.label()
+			if word := tabWord[a.tabStatus(t)]; word != "" {
+				detail += ", " + word
+			}
 			return name + " " + detail
 		})
 	e.Drag(t).OnDragging(dragging.Set)
@@ -140,7 +143,7 @@ func (a *App) tabItem(t *Tab) {
 			})
 		})
 		// The close button shows while the pointer is over the tab, and
-		// else its attention or its program printing.
+		// else what the pane that needs the user most does.
 		type mark struct {
 			kind int
 			dark bool
@@ -150,10 +153,14 @@ func (a *App) tabItem(t *Tab) {
 			switch {
 			case hovered.Get() && len(a.tabs) > 1:
 				return mark{1, false}
-			case t.attention():
+			}
+			switch st := a.tabStatus(t); st {
+			case statusAttention:
 				return mark{2, a.dark()}
-			case a.tabBusy(t):
+			case statusRunning, statusWorking:
 				return mark{3, a.dark()}
+			case statusBlocked, statusFailed, statusDone:
+				return mark{10 + int(st), a.dark()}
 			}
 			return mark{}
 		}, func(m mark) {
@@ -166,6 +173,8 @@ func (a *App) tabItem(t *Tab) {
 				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(k.attention), s.Margin(0, 5, 0, 0))
 			case 3:
 				activityDot(k.busy, 5.5)
+			case 10 + int(statusBlocked), 10 + int(statusFailed), 10 + int(statusDone):
+				statusMark(k, status(m.kind-10)).Style(s.Margin(0, 2, 0, 0))
 			}
 		})
 	})
@@ -201,22 +210,15 @@ func (a *App) renameField(t *Tab) {
 	})
 }
 
-func (t *Tab) attention() bool {
+// tabStatus is the status of the pane of a tab that needs the user most.
+func (a *App) tabStatus(t *Tab) status {
+	most := statusIdle
 	for _, p := range t.panes() {
-		if p.attention {
-			return true
+		if st := a.statusOf(p); urgency[st] > urgency[most] {
+			most = st
 		}
 	}
-	return false
-}
-
-func (a *App) tabBusy(t *Tab) bool {
-	for _, p := range t.panes() {
-		if a.statusOf(p) == statusRunning {
-			return true
-		}
-	}
-	return false
+	return most
 }
 
 func (a *App) moveTab(t *Tab, to int) {
