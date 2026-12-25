@@ -44,7 +44,9 @@ type Request struct {
 	Keys bool `json:"keys,omitempty"`
 	// Lines is how many lines "capture" returns, from the end: the
 	// session's height when 0; All returns them all.
-	Lines int  `json:"lines,omitempty"`
+	Lines int `json:"lines,omitempty"`
+	// Force has "close" end a session that the lex command did not open.
+	Force bool `json:"force,omitempty"`
 	All   bool `json:"all,omitempty"`
 }
 
@@ -84,6 +86,22 @@ type CreateOptions struct {
 	// Prompt styles the prompt of the user's shell after its own
 	// configuration: PromptOhMyPosh, or "" for the shell's own (prompt.go).
 	Prompt string `json:"prompt,omitempty"`
+	// Place is where the app shows a session that it did not make itself.
+	Place *Place `json:"place,omitempty"`
+}
+
+// Place is where a session opened with the lex command goes: the app gives
+// it a pane there, as it learns of it.
+type Place struct {
+	// By is the session the command ran in, if any.
+	By string `json:"by,omitempty"`
+	// Beside is the session its pane goes next to: right of it, or below
+	// it with Down, or with Tab in a tab of its own after that one's,
+	// called Name.
+	Beside string `json:"beside,omitempty"`
+	Down   bool   `json:"down,omitempty"`
+	Tab    bool   `json:"tab,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 // SessionInfo describes a session and what runs in it now.
@@ -114,7 +132,23 @@ type SessionInfo struct {
 	Alternate bool `json:"alternate,omitempty"`
 	// Status is what the program says it does, for one that tells.
 	Status *ProgramStatus `json:"status,omitempty"`
+	// Seen is the "done" or "error" that Status said until the user saw
+	// it, while the program has not worked since.
+	Seen *ProgramStatus `json:"seen,omitempty"`
+	// Command tells that the session runs a command, and no shell to type
+	// into: it is never Idle.
+	Command bool `json:"command,omitempty"`
+	// Place is set for a session opened with the lex command.
+	Place *Place `json:"place,omitempty"`
+	// Focus tells that "lex focus" asked for its pane, which the app has
+	// yet to show.
+	Focus bool `json:"focus,omitempty"`
 }
+
+// Kept tells whether the session stays once its program ended, for what it
+// left to be read, until it is closed: one the lex command opened to run a
+// command.
+func (in SessionInfo) Kept() bool { return in.Command && in.Place != nil }
 
 // Hello is the server's answer to "hello".
 type Hello struct {

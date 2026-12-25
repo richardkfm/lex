@@ -67,6 +67,12 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   or ↓ to newer, Esc closes the bar. Ctrl+Shift+G (⌘G and ⇧⌘G) goes on from
   the terminal. A program that fills the screen, as vim, keeps no
   scrollback, so there it finds only what shows.
+- **Files and screenshots**: files dropped or pasted on a remote pane, and
+  images pasted there, go to its machine, and Lex types their paths
+  ([more](remote.md#files-and-screenshots)).
+- **Port forwarding**: ports of a remote machine open on this computer's
+  localhost, from a link in a pane or the host chip
+  ([more](remote.md#ports)).
 - **Command palette** (Ctrl+Shift+P, or the ⚡ button): every command, and
   every pane to jump to, fuzzy-matched.
 - **Six themes**, each coloring the window, the panes and the terminals'
@@ -156,6 +162,8 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
 - **Addressable panes**, as Rex has them: a command in one pane, or a
   script or an agent such as Claude Code, lists the panes, types into
   one, presses keys in it and reads what it shows ([Addressable panes](addressable-panes.md)).
+  It also opens panes with a command in them, waits until one is done or
+  needs you, and closes them, while no window is open too.
   On asking, Lex installs a Claude Code skill that teaches them to Claude
   Code in the panes, and `lex` alone prints the usage.
 

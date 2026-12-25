@@ -40,10 +40,11 @@ laptop slept in between.
 
 ## 0.14: Work on a remote machine as if it were here
 
-1. **Files and screenshots**, M: drop a file on a remote pane or paste an
+1. **Files and screenshots**: done. Drop a file on a remote pane or paste an
    image, and Lex uploads it over its link and types the path. *(Rex, cmux)*
-2. **Port forwarding**, M: open a dev server of the machine on localhost,
-   from the host chip, over the same link; it returns with the link. *(Rex)*
+2. **Port forwarding**: done. Open a dev server of the machine on localhost,
+   from the host chip or its link in a pane, over the same link; it returns
+   with the link. *(Rex)*
 
 **Done when** you paste a screenshot into Claude Code on a remote machine
 and open the page it changed in your own browser, without `scp` or
@@ -51,15 +52,16 @@ and open the page it changed in your own browser, without `scp` or
 
 ## 0.15: Let agents run their own panes
 
-`lex` works in remote panes today, but only drives panes that exist.
+`lex` works in remote panes, and now opens panes there too.
 
-1. **`lex wait`**, M: block until a pane is done, blocked or exits, with the
+1. **`lex wait`**: done. Block until a pane is done, blocked or exits, with the
    result as the exit code, and the state in `lex list`. *(Rex, herdr, Zellij)*
-2. **`lex split`, `new`, `close`, `focus`**, M: open a pane with a command in
+2. **`lex split`, `new`, `close`, `focus`**: done. Open a pane with a command in
    a directory, and print its ID. They work while no window is open: Lex
    shows the panes when it connects. *(Rex, herdr, Zellij)*
 3. **Teach the agents**, S: the Claude Code skill and Codex's instructions
-   cover both, and Lex offers to install them on remote machines too.
+   cover both, OpenCode and other agents learn them too, and Lex offers to
+   install them on remote machines.
 
 **Done when** an agent on a remote machine starts a second one beside it,
 waits for it and reads its answer, while your computer is off.

@@ -586,6 +586,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 					a.focusable(t, p, tv)
 				})
 				a.findBar(t, p)
+				a.uploadBar(p)
 				a.hostOverlay(p)
 			})
 		})
@@ -816,9 +817,16 @@ func (a *App) activityBadge(p *Pane) {
 	ui.DynamicOn(func() badge {
 		a.watch()
 		word, tip := statusWords(p.reported())
+		if p.info.Exited {
+			word, tip = endedText(p.info)
+		}
 		return badge{a.statusOf(p), word, tip, a.dark()}
 	}, func(b badge) {
 		k := colorsFor(b.dark)
+		if b.st == statusIdle && b.word != "" {
+			a.statusChip(b.word, b.tip, k.textFaint) // it ended, and stays
+			return
+		}
 		switch b.st {
 		case statusBlocked, statusFailed, statusDone:
 			a.statusChip(b.word, b.tip, statusColor(k, b.st))

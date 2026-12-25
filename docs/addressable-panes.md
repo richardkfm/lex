@@ -27,6 +27,11 @@ lex send-key 0f62 C-c              # press keys: Enter, Esc, Tab, Up, PageDown, 
 lex capture right                  # its last lines, as many as the pane is high
 lex capture codex --lines 200      # or the last 200, or --all with the scrollback
 lex capture . --json               # this pane, with whether a full-screen program shows
+lex split down -- npm test         # open a pane below this one that runs a command, and print its ID
+lex new --name docs --dir ../docs  # open a tab with a shell in a directory
+lex wait 0f62 --timeout 10m        # wait until a pane is done, or needs you
+lex focus 0f62                     # show a pane to the user
+lex close 0f62                     # close a pane that split or new opened
 lex help                           # the usage: lex alone, or with a word it does not know, prints it too
 ```
 
@@ -51,6 +56,56 @@ Code or Codex take a prompt of several lines as one message, and
 `--enter` presses Enter a moment after the text, as a key of its own,
 and drops the newline that ends text from stdin, as a heredoc's.
 `list --json` and `capture --json` give everything as JSON, for scripts.
+
+## Opening panes and waiting for them
+
+`split` opens a pane right of the one it runs in, or below it with `down`,
+or next to another with `--pane`; `new` opens a tab after this one. Both
+start in the current directory, or in `--dir`, run your shell, or the
+command after `--`, and print the new pane's ID. One argument with spaces
+is a line for `sh`: `lex split -- "npm ci && npm test"`. The focus stays
+where you type, unless `--focus` is given.
+
+They work while no window is open, on a remote machine too: the panes run
+in the session server at once, and Lex shows them where they belong when it
+connects.
+
+A pane opened with a command stays when the command ended, with what it
+printed, so that `wait` and `capture` can read it: its header says *Ended*,
+or *Exit 1*. It goes when you close it, with `lex close`, or a day later
+while no window shows it. One with a shell closes as its shell ends, like
+your own.
+
+`wait` prints how the pane ended up, and exits with a code for scripts:
+
+| Exit code | |
+|---|---|
+| 0 | `done`: the shell is back at its prompt, the command ended, or the agent says it is done or idle |
+| 3 | `blocked`: the agent waits for you, with what it asks for, such as `permission` |
+| 4 | `failed`: the command ended with another code than 0, the agent says it failed, or the pane was closed |
+| 124 | `timeout`: the time given with `--timeout` (`90`, `90s`, `10m`) is over |
+| 1 | `lex` could not wait, such as for a pane that is not there |
+
+What a program said before it was last typed into doesn't count, so you can
+`send` a prompt and `wait` right after. How a program in the foreground is
+doing, `wait` knows only from those that report it, as Claude Code, Codex
+and OpenCode from 2.1 do. For others, `--quiet 20s` takes a program for done
+once it has printed nothing for that long. `--json` gives the result with
+all that `lex list --json` says of the pane.
+
+`focus` shows a pane's tab and gives it the focus, once you haven't typed
+for two seconds, or when Lex opens next. `close` ends only panes that
+`split` and `new` opened: for one of yours it takes `--force`. When a
+session of theirs is gone, as after a reboot, the pane goes too, where your
+own panes come back with a new shell.
+
+So an agent has another do some work, and reads its answer:
+
+```sh
+id=$(lex split -- claude "Review the last commit. Answer here.")
+lex wait "$id" --timeout 15m && lex capture "$id" --all
+lex close "$id"
+```
 
 ## Claude Code and Codex
 
@@ -84,8 +139,8 @@ So one agent can hand another work, as in this loop: Claude Code plans in
 the left pane, and has Codex review the plan in the right one.
 
 ```sh
-"$LEX_BIN" send codex --paste --enter "Review plan.md. Write your findings to review.md, and SHIP or HOLD to status.md."
-"$LEX_BIN" capture codex --lines 20   # how far it got
+lex send codex --paste --enter "Review plan.md. Write your findings to review.md, and SHIP or HOLD to status.md."
+lex wait codex                       # until it is done, or asks you something
 cat review.md status.md              # the whole review, which outlives the screen
 ```
 

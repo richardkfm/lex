@@ -47,6 +47,9 @@ type hostConn struct {
 	// live are the sessions the server had when the client connected, for
 	// the panes of a restored layout to attach to.
 	live map[string]rex.SessionInfo
+	// gone are panes whose sessions "lex close" ended while no window was
+	// open, to close.
+	gone []*Pane
 	// waiting runs once the host can be used: what panes wait for to make
 	// or attach their sessions.
 	waiting []func(*rex.Client)
@@ -67,6 +70,15 @@ type hostConn struct {
 	// offerKey tells that logging in took a password: Lex offers to set up
 	// a key for the next times.
 	offerKey bool
+	// forwards are the host's ports open here (forward.go). ports are
+	// those programs listen on there, as asked last, unless portsErr;
+	// watch counts the popovers that asked, and portField is theirs.
+	forwards   []*forward
+	ports      []rex.PortInfo
+	portsErr   error
+	portsKnown bool
+	watch      int
+	portField  *ui.Signal[string]
 }
 
 // usable tells whether the host's server can take requests.
@@ -112,7 +124,7 @@ func (a *App) openHost(name string, ask bool) *hostConn {
 		a.hosts = map[string]*hostConn{}
 	}
 	f := hostsFile()
-	hc := &hostConn{name: name, answer: ui.NewSignal(""), kills: slices.Clone(f.Ended[name])}
+	hc := &hostConn{name: name, answer: ui.NewSignal(""), portField: ui.NewSignal(""), kills: slices.Clone(f.Ended[name])}
 	a.hosts[name] = hc
 	identity := ""
 	if f.keyed(name) {
@@ -214,7 +226,7 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 	for _, in := range infos {
 		hc.sids = append(hc.sids, in.ID)
 		// Not those closed while the host was away, which end now.
-		if !in.Exited && !slices.Contains(hc.kills, in.ID) {
+		if (!in.Exited || in.Kept()) && !slices.Contains(hc.kills, in.ID) {
 			hc.live[in.ID] = in
 		}
 	}
@@ -236,13 +248,7 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 		if shown[in.ID] {
 			continue
 		}
-		t := &Tab{ID: a.id(), Host: hc.name}
-		p := &Pane{ID: a.id(), host: hc.name, SID: in.ID, info: in, startDir: in.Dir, home: hc.hello.Host.Home}
-		a.attach(p, in.Cols, in.Rows)
-		t.Root = &Node{ID: a.id(), Pane: p}
-		p.Tab, p.Node = t, t.Root
-		t.setFocus(p)
-		a.tabs = append(a.tabs, t)
+		a.adopt(hc.name, in)
 	}
 	a.changed()
 }
@@ -297,6 +303,7 @@ func (a *App) runWaiting(hc *hostConn) {
 	for _, fn := range fns {
 		fn(hc.client)
 	}
+	a.restoreForwards(hc)
 	if kills := hc.kills; len(kills) > 0 {
 		hc.kills = nil
 		c := hc.client
@@ -370,14 +377,18 @@ func (a *App) pollHost(hc *hostConn, c *rex.Client) {
 
 // remotePane makes a pane on a host, whose session it makes, or attaches
 // to sid's when the host still has it, once the host can be used.
-func (a *App) remotePane(host, dir, sid string, cols, rows int) *Pane {
-	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, info: rex.SessionInfo{Dir: dir}}
+func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pane {
+	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, opened: opened, info: rex.SessionInfo{Dir: dir}}
 	a.whenHost(host, func(c *rex.Client) {
 		hc := a.hosts[host]
 		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
 			p.SID, p.info, p.pending, p.home = sid, in, false, hc.hello.Host.Home
 			a.attach(p, in.Cols, in.Rows)
 			a.changed()
+			return
+		}
+		if opened && (len(a.tabs) > 1 || len(p.Tab.panes()) > 1) {
+			hc.gone = append(hc.gone, p)
 			return
 		}
 		p.restored = sid != ""
@@ -476,6 +487,10 @@ func (a *App) killSession(p *Pane) {
 	if sid == "" {
 		return
 	}
+	if a.killed == nil {
+		a.killed = map[string]bool{}
+	}
+	a.killed[sid] = true
 	if p.host == "" {
 		c := a.client
 		go c.Kill(sid)
@@ -525,6 +540,9 @@ func (a *App) releaseHosts() {
 // dropHost closes a host's client and link; its sessions go on.
 func (a *App) dropHost(hc *hostConn) {
 	delete(a.hosts, hc.name)
+	for _, f := range hc.forwards {
+		f.stop()
+	}
 	c, link := hc.client, hc.link
 	hc.client, hc.link = nil, nil
 	go func() {
@@ -716,6 +734,8 @@ type recentFile struct {
 	// Ended are the sessions closed on each host that have yet to end
 	// there, as the host was away: they do as Lex connects to it again.
 	Ended map[string][]string `json:"ended,omitempty"`
+	// Forwards are the ports of each host the user has open here.
+	Forwards map[string][]int `json:"forwards,omitempty"`
 }
 
 // hostsFileMu is held to change the hosts file.

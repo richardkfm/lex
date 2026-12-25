@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/rex"
@@ -81,6 +82,14 @@ type Pane struct {
 	// shows (notify.go).
 	told    time.Time
 	retract func()
+	// uploads are the files on their way to its machine (upload.go).
+	uploads []*upload
+	// ended tells that the program of a pane that stays then ended
+	// (SessionInfo.Kept).
+	ended bool
+	// opened tells that the lex command opened it: when its session is
+	// gone at the next launch it goes, rather than start a shell.
+	opened bool
 	// find is the pane's find bar (find.go).
 	find finder
 	// card is the pane's card in its tab's box, while it shows, and
@@ -114,6 +123,10 @@ type App struct {
 	err          string
 	// hosts are the connections to the other machines tabs run on.
 	hosts map[string]*hostConn
+	// killed are the sessions of panes closed here, which a list asked for
+	// before may still have. typed is when a key was last pressed in a pane.
+	killed map[string]bool
+	typed  time.Time
 
 	tabs   []*Tab
 	active int
@@ -239,7 +252,7 @@ func (t *Tab) setFocus(p *Pane) {
 // machine for "".
 func (a *App) newPane(host, dir string, cols, rows int) *Pane {
 	if host != "" {
-		return a.remotePane(host, dir, "", cols, rows)
+		return a.remotePane(host, dir, "", cols, rows, false)
 	}
 	if cols <= 0 {
 		cols, rows = 80, 24
@@ -278,7 +291,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	// The terminal's callbacks change the state on the main thread.
 	update := a.update
 	light, dark := termThemes()
-	term, err := terminal.New(terminal.Options{
+	opts := terminal.Options{
 		Conn:          p.stream,
 		Font:          termFont,
 		Theme:         light,
@@ -288,7 +301,10 @@ func (a *App) attach(p *Pane, cols, rows int) {
 		NoBlink:       prefs.NoBlink,
 		CursorPainter: cursorPainter(),
 		// The window's shortcuts come before the program's keys.
-		OnKey: func(mods ui.Modifiers, key ui.Key) bool { return takeShortcut(a, mods, key) },
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+			a.typed = time.Now()
+			return takeShortcut(a, mods, key)
+		},
 		OnTitle: func(title string) {
 			update(func() { p.title = title })
 		},
@@ -321,14 +337,26 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					return
 				}
 				if !p.closed && !a.quitting {
-					a.closePane(p)
+					if p.info.Kept() {
+						p.ended = true // and stays, to be read
+					} else {
+						a.closePane(p)
+					}
 				}
 				if p.loginFor != "" {
 					a.loggedIn(p.loginFor)
 				}
 			})
 		},
-	})
+	}
+	if p.host != "" {
+		// Files and images of this computer go to the pane's first.
+		opts.OnPaste = func(d transfer.Data) bool { return a.takePaste(p, d) }
+		opts.OnDrop = func(paths []string) bool { return a.takeDrop(p, paths) }
+		// Its localhost is reached through a port here.
+		opts.OpenLink = func(link string) bool { return a.openLink(p, link) }
+	}
+	term, err := terminal.New(opts)
 	if err != nil {
 		log.Printf("terminal: %v", err)
 		a.err = err.Error()
@@ -412,7 +440,6 @@ func (a *App) splitWith(vertical bool, newPane func(cols, rows int) *Pane) {
 	}
 	old := t.Focus
 	t.Zoom = nil
-	n := old.Node
 	cols, rows := 80, 24
 	if old.term != nil {
 		cols, rows = old.term.Size()
@@ -423,14 +450,20 @@ func (a *App) splitWith(vertical bool, newPane func(cols, rows int) *Pane) {
 		}
 	}
 	p := newPane(cols, rows)
-	p.Tab = t
+	a.putBeside(old, p, vertical)
+	t.setFocus(p)
+	a.focusReq = p
+	a.changed()
+}
+
+// putBeside gives the pane p half the room of old, right of it or below it.
+func (a *App) putBeside(old, p *Pane, vertical bool) {
+	n := old.Node
+	p.Tab = old.Tab
 	left := &Node{ID: a.id(), Pane: old, Parent: n}
 	right := &Node{ID: a.id(), Pane: p, Parent: n}
 	old.Node, p.Node = left, right
 	n.Pane, n.A, n.B, n.Vertical, n.Ratio = nil, left, right, vertical, 0.5
-	t.setFocus(p)
-	a.focusReq = p
-	a.changed()
 }
 
 // closePane closes a pane and ends its session.
@@ -441,6 +474,9 @@ func (a *App) closePane(p *Pane) {
 	p.closed = true
 	if p.retract != nil {
 		p.retract()
+	}
+	for _, u := range p.uploads {
+		u.cancel()
 	}
 	if p.term != nil {
 		p.term.Close()
@@ -810,6 +846,7 @@ type savedTab struct {
 
 type savedNode struct {
 	SID      string     `json:"sid,omitempty"`
+	Opened   bool       `json:"opened,omitempty"`
 	Anim     string     `json:"anim,omitempty"`
 	Dir      string     `json:"dir,omitempty"`
 	Cols     int        `json:"cols,omitempty"`
@@ -828,7 +865,7 @@ func (a *App) snapshot() savedLayout {
 			if p.anim != "" {
 				return &savedNode{Anim: p.anim}
 			}
-			s := &savedNode{SID: p.SID, Dir: p.info.Dir}
+			s := &savedNode{SID: p.SID, Dir: p.info.Dir, Opened: p.opened}
 			if s.Dir == "" {
 				s.Dir = p.startDir
 			}
@@ -871,7 +908,8 @@ func (a *App) save() {
 }
 
 // restore opens the tabs of the saved layout, attaching to the sessions
-// the server still has and starting new ones in place of those it lost.
+// the server still has and starting new ones in place of those it lost,
+// but for panes the lex command opened, which go with their sessions.
 func (a *App) restore() bool {
 	raw, err := a.client.Layout()
 	if err != nil || len(raw) == 0 {
@@ -884,26 +922,32 @@ func (a *App) restore() bool {
 	live := map[string]rex.SessionInfo{}
 	if infos, err := a.client.List(); err == nil {
 		for _, in := range infos {
-			if !in.Exited {
+			if !in.Exited || in.Kept() {
 				live[in.ID] = in
 			}
 		}
 	}
 	used := map[string]bool{}
+	leaf, focused, focus := 0, 0, (*Pane)(nil) // of the tab that loads
 	var load func(s *savedNode, t *Tab, parent *Node) *Node
 	load = func(s *savedNode, t *Tab, parent *Node) *Node {
 		n := &Node{ID: a.id(), Parent: parent}
 		if s.A == nil || s.B == nil {
+			at := leaf
+			leaf++
+			if _, ok := live[s.SID]; s.Opened && t.Host == "" && !ok {
+				return nil
+			}
 			var p *Pane
 			if s.Anim != "" {
 				p = a.newAnimPane(s.Anim)
 			} else if t.Host != "" {
 				// The host attaches it once connected, or makes its
 				// session anew.
-				p = a.remotePane(t.Host, s.Dir, s.SID, s.Cols, s.Rows)
+				p = a.remotePane(t.Host, s.Dir, s.SID, s.Cols, s.Rows, s.Opened)
 			} else if in, ok := live[s.SID]; ok && !used[s.SID] {
 				used[s.SID] = true
-				p = &Pane{ID: a.id(), SID: s.SID, info: in, startDir: s.Dir}
+				p = &Pane{ID: a.id(), SID: s.SID, info: in, startDir: s.Dir, opened: s.Opened}
 				a.attach(p, in.Cols, in.Rows)
 			} else {
 				dir := s.Dir
@@ -915,46 +959,63 @@ func (a *App) restore() bool {
 			}
 			p.Tab, p.Node = t, n
 			n.Pane = p
+			if at == focused {
+				focus = p
+			}
 			return n
 		}
 		n.Vertical, n.Ratio = s.Vertical, min(max(s.Ratio, 0.05), 0.95)
 		n.A, n.B = load(s.A, t, n), load(s.B, t, n)
+		if n.A == nil || n.B == nil {
+			// What is left takes the whole room.
+			left := n.A
+			if left == nil {
+				left = n.B
+			}
+			if left != nil {
+				left.Parent = parent
+			}
+			return left
+		}
 		return n
 	}
-	for _, st := range l.Tabs {
+	active := l.Active
+	for i, st := range l.Tabs {
 		if st.Root == nil {
 			continue
 		}
 		t := &Tab{ID: a.id(), Name: st.Name, Host: st.Host}
-		t.Root = load(st.Root, t, nil)
+		leaf, focused, focus = 0, st.Focus, nil
+		if t.Root = load(st.Root, t, nil); t.Root == nil {
+			if i < l.Active {
+				active--
+			}
+			continue
+		}
 		ps := t.panes()
 		for _, p := range ps {
 			t.setFocus(p)
 		}
-		t.setFocus(ps[min(max(st.Focus, 0), len(ps)-1)])
+		if focus == nil {
+			focus = ps[len(ps)-1]
+		}
+		t.setFocus(focus)
 		if st.Zoom && len(ps) > 1 {
 			t.Zoom = t.Focus
 		}
 		a.tabs = append(a.tabs, t)
 	}
-	// Sessions no tab shows, as those of another window that crashed,
-	// get a tab of their own rather than running unseen.
+	a.active = min(max(active, 0), max(len(a.tabs)-1, 0))
+	// Sessions no tab shows, as those the lex command opened meanwhile, or
+	// of another window that crashed, get panes rather than running unseen.
 	for _, in := range sortedInfos(live) {
-		if used[in.ID] {
-			continue
+		if !used[in.ID] {
+			a.adopt("", in)
 		}
-		t := &Tab{ID: a.id()}
-		p := &Pane{ID: a.id(), SID: in.ID, info: in, startDir: in.Dir}
-		a.attach(p, in.Cols, in.Rows)
-		t.Root = &Node{ID: a.id(), Pane: p}
-		p.Tab, p.Node = t, t.Root
-		t.setFocus(p)
-		a.tabs = append(a.tabs, t)
 	}
 	if len(a.tabs) == 0 {
 		return false
 	}
-	a.active = min(max(l.Active, 0), len(a.tabs)-1)
 	a.focusReq = a.tab().Focus
 	return true
 }
@@ -1006,6 +1067,7 @@ func (a *App) poll(win *mygo.Window, client *rex.Client) {
 // apply takes what the server of a host said of its sessions, and tells
 // whether it changed what a pane shows.
 func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
+	shown = a.applyOpened(host, byID)
 	var news []*Pane
 	for ti, t := range a.tabs {
 		for _, p := range t.panes() {

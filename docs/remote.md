@@ -93,6 +93,55 @@ show, the tab offers
 **Log In in a Terminal…**, which opens a pane running `ssh <host> true`:
 answer ssh there, and Lex connects as that pane ends.
 
+## Files and screenshots
+
+Drop files on a remote pane, or paste files or an image you copied, as a
+screenshot: Lex sends them to the machine over its link and types their
+paths there. Claude Code then attaches an image as it does on this
+computer. Nothing is submitted: you press Enter.
+
+- The pane shows how far the files are, and can cancel them. You can go on
+  typing meanwhile; the paths land where the cursor is once all files
+  arrived.
+- Pasted text stays text, also when the clipboard holds an image of it, as
+  after copying from a spreadsheet.
+- Folders are not sent: pack them into an archive first.
+- The files are for you alone to read (`~/.local/state/lex/uploads/`), and
+  Lex deletes them once they are a week old, as the next file arrives.
+  Move what you want to keep.
+- A machine whose sessions started under an older Lex takes no files yet.
+  Lex says so; it works once you ended the sessions there.
+
+## Ports
+
+A dev server on the machine listens on that machine's `localhost`, which
+your browser can't reach. Lex opens its port on this computer, over the
+same link:
+
+- **From a link**: Ctrl+click (⌘+click on macOS) the address a program
+  printed in a remote pane, as `http://localhost:5173/`. Lex forwards the
+  port and opens the page in your browser. It takes `localhost`,
+  `127.0.0.1`, `0.0.0.0` and `[::1]`; other links open as they are.
+- **From the host chip**: its popover lists the ports programs listen on
+  there. **Open** forwards one and opens your browser, **Forward** only
+  forwards it, as for a database, and **Stop** ends that. For a port that
+  isn't listed, type its number.
+
+No port opens unless you ask. One you opened stays: it works again when the
+link returns, and Lex opens it again as it connects to that machine, also
+after a restart, until you **Stop** it. **Disconnect**, or closing the last
+tab on the machine, closes its ports meanwhile.
+
+The port has the same number here, so `localhost` addresses inside the page
+work. When a program on this computer has that number, Lex takes the next
+free one, and the popover shows both (`5173 → :5174`). Ports below 1024 may
+move up by 8000, as 80 to 8080.
+
+Only this computer reaches a forwarded port, not others on your network, but
+every program and user on it can, as with `ssh -L`. A machine whose sessions
+started under an older Lex forwards nothing until you ended the sessions
+there.
+
 ## When the link drops
 
 Lex pings the other machine every 10 seconds, and takes the link for lost
@@ -125,11 +174,13 @@ Lex keeps everything under your home directory:
 | | |
 |---|---|
 | `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
-| `~/.local/state/lex/` | the server's socket, log and layout, and `bin/lex`, the `lex` command of its shells |
+| `~/.local/state/lex/` | the server's socket, log and layout, `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
 
 The server starts with the first tab and ends on its own once it has had
-no session for 10 minutes. `lex list`, `send` and `capture` work in its
-panes, on its own sessions.
+no session for 10 minutes. The `lex` command works in its panes, on its own
+sessions: an agent there can open panes, wait for them and read them while
+your computer is off
+([more](addressable-panes.md#opening-panes-and-waiting-for-them)).
 
 To remove Lex from a machine, end its sessions, then delete both
 directories.

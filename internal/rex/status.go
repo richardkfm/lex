@@ -100,7 +100,10 @@ type statusRecord struct {
 // statuses follows the status reports in what a session prints.
 type statuses struct {
 	records map[string]*statusRecord
-	seq     uint64
+	// seen is the "done" or "error" that the user saw last (see), until
+	// the program works again: for "lex wait", which may ask later.
+	seen *ProgramStatus
+	seq  uint64
 	// osc holds a sequence under way, from after its "ESC ]", while in is
 	// set; esc tells that an ESC came last.
 	osc     []byte
@@ -249,6 +252,9 @@ func (st *statuses) report(body string, now time.Time) {
 	if was := st.records[id]; was != nil && was.State == r.State {
 		r.Since = was.Since
 	}
+	if r.State != StateIdle {
+		st.seen = nil
+	}
 	st.seq++
 	r.seq = st.seq
 	if st.records == nil {
@@ -313,6 +319,9 @@ func (st *statuses) drop(then time.Time) {
 // see notes that the user saw that the program is done or failed: it is
 // idle then.
 func (st *statuses) see(now time.Time) {
+	if cur := st.current(); cur != nil && (cur.State == StateDone || cur.State == StateError) {
+		st.seen = cur
+	}
 	for _, r := range st.records {
 		if r.State == StateDone || r.State == StateError {
 			r.ProgramStatus = ProgramStatus{State: StateIdle, App: r.App, Title: r.Title, Since: now}
