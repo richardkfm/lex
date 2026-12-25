@@ -175,15 +175,18 @@ Lex keeps everything under your home directory:
 |---|---|
 | `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
 | `~/.local/state/lex/` | the server's socket, log and layout, `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
+| `~/.claude/skills/lex-panes/`, `~/.agents/skills/lex-panes/` | the skill for agents, only if you said yes to it; for Codex a marked part of `~/.codex/AGENTS.md` instead |
 
 The server starts with the first tab and ends on its own once it has had
 no session for 10 minutes. The `lex` command works in its panes, on its own
 sessions: an agent there can open panes, wait for them and read them while
 your computer is off
-([more](addressable-panes.md#opening-panes-and-waiting-for-them)).
+([more](addressable-panes.md#opening-panes-and-waiting-for-them)). Lex asks
+once for each machine whether to install the skill that teaches them this
+([more](addressable-panes.md#teaching-the-agents)).
 
-To remove Lex from a machine, end its sessions, then delete both
-directories.
+To remove Lex from a machine, remove the skill in the host chip's popover,
+end its sessions, then delete the first two directories.
 
 ### Sessions that end at logout
 

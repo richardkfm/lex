@@ -42,8 +42,8 @@ Lex and `lex send` are real; the two sessions are staged.*
   `close` open one, wait for it and close it, on a remote machine while
   your computer is off. A pane is named by its ID, by where it is
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…), and a
-  Claude Code skill and Codex instructions, on asking, teach them to the
-  agents in the panes.
+  skill, on asking, teaches them to Claude Code, Codex, OpenCode and others,
+  on your remote machines too.
 - **Find in a pane** (Ctrl+Shift+F), on the screen and in the scrollback.
 - **Command palette** (Ctrl+Shift+P) for every command and every pane.
 - **Six themes**, a background pattern or image behind translucent panes,

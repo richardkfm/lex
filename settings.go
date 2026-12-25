@@ -99,6 +99,9 @@ type settings struct {
 	// panes Lex's command line, lex list, send and capture
 	// (agentskill.go).
 	AgentSkill bool `json:"agentSkill,omitempty"`
+	// SharedSkill installs the same skill in ~/.agents/skills, which
+	// OpenCode, Gemini CLI, Copilot CLI and others share.
+	SharedSkill bool `json:"sharedSkill,omitempty"`
 	// CodexAgents teaches Codex the same, in a part of Codex's AGENTS.md
 	// that Lex marks as its own (agentcodex.go).
 	CodexAgents bool `json:"codexAgents,omitempty"`

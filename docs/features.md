@@ -164,8 +164,10 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   one, presses keys in it and reads what it shows ([Addressable panes](addressable-panes.md)).
   It also opens panes with a command in them, waits until one is done or
   needs you, and closes them, while no window is open too.
-  On asking, Lex installs a Claude Code skill that teaches them to Claude
-  Code in the panes, and `lex` alone prints the usage.
+  On asking, Lex installs a skill that teaches them to Claude Code, Codex,
+  OpenCode and others, here and on remote machines
+  ([more](addressable-panes.md#teaching-the-agents)), and `lex` alone prints
+  the usage.
 
 ## Shortcuts
 

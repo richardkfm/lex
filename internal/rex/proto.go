@@ -48,6 +48,9 @@ type Request struct {
 	// Force has "close" end a session that the lex command did not open.
 	Force bool `json:"force,omitempty"`
 	All   bool `json:"all,omitempty"`
+	// Teaching is what "teach" installs for the machine's agents, or
+	// removes when it is nil.
+	Teaching *Teaching `json:"teaching,omitempty"`
 }
 
 // Capture is the server's answer to "capture": the text a session shows.

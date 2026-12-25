@@ -72,6 +72,7 @@ func (a *App) view() {
 	})
 	ui.Show(func() bool { a.watch(); return a.err != "" }, a.errorBanner)
 	ui.Show(func() bool { a.watch(); return a.err == "" && a.keyOffer() != "" }, a.keyBanner)
+	ui.Show(func() bool { a.watch(); return a.err == "" && a.keyOffer() == "" && a.skillOffer() != "" }, a.skillBanner)
 	// A host that dropped while the user was away logs in as its tab
 	// shows (autoLogin).
 	ui.Watch(func() int {

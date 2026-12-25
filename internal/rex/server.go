@@ -452,6 +452,10 @@ func (s *Server) do(req Request) (any, error) {
 		return nil, nil
 	case "ports":
 		return listPorts(), nil
+	case "skill":
+		return skillInfo()
+	case "teach":
+		return nil, teach(req.Teaching)
 	case "authorize":
 		return nil, authorize(string(req.Data))
 	case "shutdown":

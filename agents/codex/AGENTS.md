@@ -2,9 +2,10 @@
 
 When the environment variable `LEX_SESSION` is set, you run in a pane of
 Lex, a terminal of tabs and split panes, and the `lex` command reaches the
-other panes. Use it when the user asks to send, hand or paste something to
-another pane, to have the agent there do something, or to see what another
-pane shows.
+other panes and opens new ones. Use it when the user asks to send, hand or
+paste something to another pane, to have another agent do or review
+something, to run something beside this pane, or to see what another pane
+shows.
 
 ```sh
 lex list                           # the panes: ID, tab, WHERE from here, program, state, directory
@@ -13,6 +14,9 @@ The whole message for the other pane, as many lines as it takes.
 EOF
 lex send-key right Enter           # press keys: Enter, Esc, Tab, Up, PageDown, C-c, M-x
 lex capture right --lines 40       # the last 40 lines the pane shows
+id=$(lex split -- claude "Review the last commit. Answer here.")  # open a pane, get its ID
+lex wait "$id" --timeout 10m       # wait until it is done or needs the user
+lex close "$id"                    # close a pane that lex split or lex new opened
 lex help                           # the usage
 ```
 
@@ -30,5 +34,12 @@ lex help                           # the usage
 - After `running`, `lex list` shows what an agent says of itself: `working`,
   `idle`, `done`, `error`, or `blocked` when it waits for the user. Answer a
   blocked one's question or permission prompt only when the user asked you to.
+- `lex split [down] -- <command>` opens a pane beside this one, and `lex new`
+  a tab; a command's pane stays when it ended. Read it with `lex capture
+  <pane> --all`, then close it. Start an agent with its usual permissions, and
+  never add `--force` to `lex close` on your own.
+- `lex wait` exits with 0 when the pane is done, 3 when its agent waits for
+  the user, 4 when it failed, 124 when the time is over. For a program that
+  never says what it does add `--quiet 30s`.
 - When `lex help` does not print Lex's usage (on Linux `/usr/bin/lex` may be
   flex's), run `"$LEX_BIN"` with the same arguments.

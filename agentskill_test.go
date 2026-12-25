@@ -9,14 +9,18 @@ import (
 	"testing"
 
 	"lex/internal/cli"
+	"lex/internal/rex"
 )
+
+// agentSkillMark tells the skill as Lex's (internal/rex/skill.go).
+const agentSkillMark = "<!-- Written by Lex"
 
 // TestAgentSkill installs the skill, again as Lex starts, and removes it,
 // with the user's own files beside it, and leaves one Lex did not write.
 func TestAgentSkill(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "skills", "lex-panes")
 	path := filepath.Join(dir, "SKILL.md")
-	if err := installAgentSkill(dir); err != nil {
+	if err := rex.InstallSkill(dir, agentSkill); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != string(agentSkill) {
@@ -24,27 +28,27 @@ func TestAgentSkill(t *testing.T) {
 	}
 	// An earlier Lex's skill is written over.
 	os.WriteFile(path, []byte(agentSkillMark+" an earlier one -->\n"), 0o644)
-	if err := installAgentSkill(dir); err != nil {
+	if err := rex.InstallSkill(dir, agentSkill); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != string(agentSkill) {
 		t.Errorf("not updated: %q", b)
 	}
-	if err := removeAgentSkill(dir); err != nil {
+	if err := rex.RemoveSkill(dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the directory stays: %v", err)
 	}
-	if err := removeAgentSkill(dir); err != nil {
+	if err := rex.RemoveSkill(dir); err != nil {
 		t.Errorf("removing it again: %v", err)
 	}
 
 	// A file of the user's beside the skill stays, and its directory.
-	installAgentSkill(dir)
+	rex.InstallSkill(dir, agentSkill)
 	notes := filepath.Join(dir, "notes.md")
 	os.WriteFile(notes, []byte("mine"), 0o644)
-	if err := removeAgentSkill(dir); err != nil {
+	if err := rex.RemoveSkill(dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(notes); err != nil {
@@ -53,8 +57,8 @@ func TestAgentSkill(t *testing.T) {
 
 	// A skill Lex did not write stays as it is.
 	os.WriteFile(path, []byte("my own lex-panes"), 0o644)
-	for name, f := range map[string]func(string) error{"install": installAgentSkill, "remove": removeAgentSkill} {
-		if err := f(dir); !errors.Is(err, errForeignSkill) {
+	for name, f := range map[string]func(string) error{"install": func(dir string) error { return rex.InstallSkill(dir, agentSkill) }, "remove": rex.RemoveSkill} {
+		if err := f(dir); !errors.Is(err, rex.ErrForeignSkill) {
 			t.Errorf("%s over the user's skill: %v", name, err)
 		}
 		if b, _ := os.ReadFile(path); string(b) != "my own lex-panes" {
@@ -66,12 +70,12 @@ func TestAgentSkill(t *testing.T) {
 // TestAgentSkillDir follows CLAUDE_CONFIG_DIR, and ~/.claude without it.
 func TestAgentSkillDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.FromSlash("/c/claude"))
-	if got, _ := agentSkillDir(); got != filepath.FromSlash("/c/claude/skills/lex-panes") {
+	if got, _ := rex.ClaudeSkillDir(); got != filepath.FromSlash("/c/claude/skills/lex-panes") {
 		t.Errorf("with CLAUDE_CONFIG_DIR: %s", got)
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home, _ := os.UserHomeDir()
-	if got, _ := agentSkillDir(); got != filepath.Join(home, ".claude", "skills", "lex-panes") {
+	if got, _ := rex.ClaudeSkillDir(); got != filepath.Join(home, ".claude", "skills", "lex-panes") {
 		t.Errorf("without: %s", got)
 	}
 }
@@ -87,7 +91,7 @@ func TestAgentSkillText(t *testing.T) {
 	if !strings.Contains(text, agentSkillMark) {
 		t.Error("no mark")
 	}
-	for _, c := range []string{"list", "send", "send-key", "capture", "help"} {
+	for _, c := range []string{"list", "send", "send-key", "capture", "split", "new", "wait", "focus", "close", "help"} {
 		if c != "help" && !cli.Is(c) || c == "help" && !cli.IsHelp(c) {
 			t.Errorf("%s is no command", c)
 		}
@@ -152,4 +156,28 @@ func TestSwitchAgentGuide(t *testing.T) {
 			t.Errorf("last switched %v: the skill is there %v", last, err == nil)
 		}
 	}
+}
+
+// TestSharedSkillSetting turns the skill for the other agents on and off.
+func TestSharedSkillSetting(t *testing.T) {
+	saved := prefs
+	t.Cleanup(func() { prefs = saved })
+	prefs = settings{FontSize: defaultFontSize}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := filepath.Join(home, ".agents", "skills", "lex-panes", "SKILL.md")
+	_, tt := newTestApp(t)
+	tt.Resize(1000, 1600)
+	tt.Frame()
+	click := clicker(t, tt)
+	click("Settings")
+	click("General")
+	click("Skill for other agents")
+	if !prefs.SharedSkill || prefs.AgentSkill || prefs.CodexAgents {
+		t.Fatalf("after the switch: %+v", prefs)
+	}
+	waitFor(t, tt, "the skill installed", func() bool { b, _ := os.ReadFile(path); return string(b) == string(agentSkill) })
+	click("Skill for other agents")
+	waitFor(t, tt, "the skill removed", func() bool { _, err := os.Stat(filepath.Dir(path)); return os.IsNotExist(err) })
 }

@@ -107,12 +107,12 @@ lex wait "$id" --timeout 15m && lex capture "$id" --all
 lex close "$id"
 ```
 
-## Claude Code and Codex
+## Teaching the agents
 
-An agent knows nothing of `lex` until something tells it. Two switches in
-the General section of the settings tell Claude Code and Codex, so that
-they take up "file a sub-issue and send it to the pane on the right" as
-you would. Lex writes what they read again as it starts, so that it
+An agent knows nothing of `lex` until something tells it. Three switches in
+the General section of the settings do on this computer, so that agents
+take up "send it to the pane on the right" or "have Codex review this in a
+new pane" as you would. Lex writes what they read again as it starts, so that it
 follows Lex's updates, and removes it when the switch is turned off. An
 agent session that started before may need a restart to see it.
 
@@ -120,6 +120,10 @@ agent session that started before may need a restart to see it.
   `~/.claude/skills` (or the `skills` of the directory `CLAUDE_CONFIG_DIR`
   names): [agents/lex-panes/SKILL.md](../agents/lex-panes/SKILL.md). A
   `lex-panes` skill of your own there stays as it is.
+- **Skill for other agents** installs the same skill in `~/.agents/skills`,
+  which OpenCode, Gemini CLI, Copilot CLI and others read. Lex writes no
+  `AGENTS.md` for OpenCode, as with one in its directory OpenCode no longer
+  reads your `~/.claude/CLAUDE.md`.
 - **Codex instructions** adds a part to Codex's `AGENTS.md`, in `~/.codex`
   or `CODEX_HOME`, which Codex reads in every session:
   [agents/codex/AGENTS.md](../agents/codex/AGENTS.md), between two
@@ -127,6 +131,16 @@ agent session that started before may need a restart to see it.
   a link stays a link; a file that held only Lex's part goes with it.
 
 Another agent learns `lex` from these files too, or from `lex help`.
+
+On a remote machine, Lex asks once, when a tab there first finds an agent:
+*Install* puts the skill in `~/.claude/skills` if Claude Code ran there, Lex's
+part in Codex's `AGENTS.md` if Codex did, and the skill in
+`~/.agents/skills` if OpenCode, Gemini CLI or Copilot CLI did. Lex updates
+them as it connects. After *Don't Install* it doesn't ask again for that machine. The
+host chip's popover and the command palette install or remove it at any
+time. Lex finds agents by the directories they keep in your home directory,
+such as `~/.codex`, and doesn't ask about a machine that has the skill
+already, as from your other computer.
 
 The `lex` of the panes runs Lex as its command line only: `lex` alone or
 `lex --version` prints the usage rather than open a window, so that an

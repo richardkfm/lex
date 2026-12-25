@@ -171,6 +171,22 @@ func (a *App) keyOffer() string {
 // Lex's from now on, after logging in took a password.
 func (a *App) keyBanner() {
 	host := func() string { a.watch(); return a.keyOffer() }
+	a.offerBanner(func() string {
+		return "Log in to " + host() + " with a key from now on? Lex makes a key of its own and adds it to ~/.ssh/authorized_keys there."
+	}, func() {
+		a.textButton("Use a Key").OnClick(a.act(func() { a.useKey(host()) }))
+		a.textButton("Don't Ask Again").OnClick(a.act(func() { a.declineKey(host()) }))
+		a.iconButton("window-close", "Not Now", 22, 14).OnClick(a.act(func() {
+			if hc := a.hosts[host()]; hc != nil {
+				hc.offerKey = false
+			}
+		}))
+	})
+}
+
+// offerBanner asks the user something of the active tab's host, over the
+// panes, with buttons for the answers.
+func (a *App) offerBanner(text func() string, buttons func()) {
 	ui.Overlay(func() {
 		ui.Row().Style(s.Position(s.Absolute), s.Bottom(18), s.Left(0), s.Right(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
 			ui.Row().Style(s.Gap(10), s.Padding(8, 10, 8, 14), s.Radius(cardR), s.Align(s.Center), s.BorderWidth(1),
@@ -180,16 +196,8 @@ func (a *App) keyBanner() {
 						s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: k.shadow}))
 				})).Children(func() {
 				ui.Icon(icon("network-workgroup")).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return a.k().textMuted }))
-				ui.Text(func() string {
-					return "Log in to " + host() + " with a key from now on? Lex makes a key of its own and adds it to ~/.ssh/authorized_keys there."
-				}).Style(s.FontSize(12.5), s.MaxWidth(440), s.LineHeight(1.35), s.TextColor(func() s.Color { return a.k().text }))
-				a.textButton("Use a Key").OnClick(a.act(func() { a.useKey(host()) }))
-				a.textButton("Don't Ask Again").OnClick(a.act(func() { a.declineKey(host()) }))
-				a.iconButton("window-close", "Not Now", 22, 14).OnClick(a.act(func() {
-					if hc := a.hosts[host()]; hc != nil {
-						hc.offerKey = false
-					}
-				}))
+				ui.Text(text).Style(s.FontSize(12.5), s.MaxWidth(440), s.LineHeight(1.35), s.TextColor(func() s.Color { return a.k().text }))
+				buttons()
 			})
 		})
 	})

@@ -108,6 +108,13 @@ func (a *App) hostCommands(match func(string) bool) []paletteItem {
 			add("Open Port "+port+" of "+name, func() { a.browsePort(name, f.port) })
 			add("Stop Forwarding Port "+port+" of "+name, func() { a.stopPort(hc, f) })
 		}
+		if hc.usable() && hc.skill != nil {
+			if hc.skill.Installed {
+				add("Remove the Agent Skill from "+name, func() { a.setSkill(name, false) })
+			} else if len(hc.skill.Agents) > 0 {
+				add("Install the Agent Skill on "+name, func() { a.setSkill(name, true) })
+			}
+		}
 		add("Disconnect from "+name, func() { a.disconnectHost(name) })
 		add("End All Sessions on "+name, func() { a.endHost(name) })
 	}
@@ -354,6 +361,10 @@ func (a *App) remotePanel(name string) {
 		ui.Divider()
 		a.portsPanel(hc)
 		ui.Divider()
+		if hc.skill != nil {
+			a.skillRow(hc)
+			ui.Divider()
+		}
 	}
 	ui.Text("Sessions run on "+name+": they go on when the network goes, the computer sleeps or Lex quits, and their panes come back as Lex connects again.").
 		Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.LineHeight(1.35))
