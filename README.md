@@ -35,6 +35,7 @@ Lex and `lex send` are real; the two sessions are staged.*
   (`right`, `down`…) or by the program it runs (`codex`, `claude`…), and a
   Claude Code skill and Codex instructions, on asking, teach them to the
   agents in the panes.
+- **Find in a pane** (Ctrl+Shift+F), on the screen and in the scrollback.
 - **Command palette** (Ctrl+Shift+P) for every command and every pane.
 - **Six themes**, a background pattern or image behind translucent panes,
   motion on asking, animation panes, an Oh My Posh prompt, pane tints for
@@ -81,6 +82,7 @@ palette. More in [Install](docs/install.md).
 | Ctrl+Shift+1…9, Ctrl+PageUp/PageDown, Ctrl+Tab | Switch tabs |
 | Ctrl+Shift+J | Next pane waiting for you |
 | Ctrl+Shift+R | Rename tab |
+| Ctrl+Shift+F | Find in the pane: Enter for older, Shift+Enter for newer matches |
 | Ctrl+Shift+P | Command palette |
 | Ctrl+Shift+K | Clear |
 | Ctrl+Shift+, | Settings |
