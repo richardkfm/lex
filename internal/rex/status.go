@@ -108,6 +108,10 @@ type statuses struct {
 	// set; esc tells that an ESC came last.
 	osc     []byte
 	in, esc bool
+	// token is what programs sign reports of how to resume them with, and
+	// resume the last such report (resume.go).
+	token  string
+	resume *resumeReport
 }
 
 // feed takes what the session printed at now, and returns how many times
@@ -167,9 +171,9 @@ func (st *statuses) feed(p []byte, now time.Time) (asked int) {
 }
 
 // ourOSC tells whether a sequence is, or may become as the rest arrives,
-// one that says something of the status.
+// one that says something of the status or of how to resume.
 func ourOSC(b []byte) bool {
-	for _, pre := range []string{"7501;", "133;A"} {
+	for _, pre := range []string{"7501;", "7577;", "133;A"} {
 		n := min(len(b), len(pre))
 		if string(b[:n]) == pre[:n] {
 			return true
@@ -180,6 +184,10 @@ func ourOSC(b []byte) bool {
 
 // sequence takes a whole sequence.
 func (st *statuses) sequence(now time.Time) (asked int) {
+	if body, ok := strings.CutPrefix(string(st.osc), "7577;"); ok {
+		st.resumed(body, now)
+		return 0
+	}
 	body, ok := strings.CutPrefix(string(st.osc), "7501;")
 	switch {
 	case !ok:

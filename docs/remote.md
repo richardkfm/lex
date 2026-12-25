@@ -152,7 +152,9 @@ after longer and longer waits, up to two minutes. **Reconnect** tries
 now. What you type while a pane waits is dropped.
 
 When the link is back, every pane of the host shows its screen as it is,
-full-screen programs included, and goes on.
+full-screen programs included, and goes on. When the machine restarted
+meanwhile, its panes come back as new shells, and offer to
+[go on with their agents](features.md#agents-after-a-reboot).
 
 ## Disconnect, end, quit
 
@@ -174,7 +176,7 @@ Lex keeps everything under your home directory:
 | | |
 |---|---|
 | `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
-| `~/.local/state/lex/` | the server's socket, log and layout, `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
+| `~/.local/state/lex/` | the server's socket, log and layout, which agents run (`resume.json`), `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
 | `~/.claude/skills/lex-panes/`, `~/.agents/skills/lex-panes/` | the skill for agents, only if you said yes to it; for Codex a marked part of `~/.codex/AGENTS.md` instead |
 
 The server starts with the first tab and ends on its own once it has had

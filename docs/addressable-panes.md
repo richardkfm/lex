@@ -96,8 +96,9 @@ all that `lex list --json` says of the pane.
 `focus` shows a pane's tab and gives it the focus, once you haven't typed
 for two seconds, or when Lex opens next. `close` ends only panes that
 `split` and `new` opened: for one of yours it takes `--force`. When a
-session of theirs is gone, as after a reboot, the pane goes too, where your
-own panes come back with a new shell.
+session of theirs is gone, as after a reboot, the pane goes too, unless an
+agent ran in it: your own panes and those come back with a new shell
+([more](features.md#agents-after-a-reboot)).
 
 So an agent has another do some work, and reads its answer:
 

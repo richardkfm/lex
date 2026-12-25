@@ -68,11 +68,10 @@ waits for it and reads its answer, while your computer is off.
 
 ## 0.16: Survive reboots and upgrades
 
-1. **Resume agents**, M: when a machine restarted, its panes come back as
-   new shells in their directories. Each then offers to go on with its
-   agent's session (`claude --resume <id>`, `codex resume <id>`): a button
-   first, by itself only if you turn that on. Rex's Program Resume Protocol
-   (OSC 7577) is worth a look for this. *(Rex, herdr, cmux)*
+1. **Resume agents**: done, for Claude Code, Codex and OpenCode. When a
+   machine restarted, its panes come back as new shells, and each offers to
+   go on with its agent's conversation: with a button, or by itself if you
+   turn that on. *(Rex, herdr, cmux)*
 2. **Upgrade without ending sessions**, L: today you run *Quit and End All
    Sessions* before an upgrade, which ends the agents' work. A new server
    would take over the old one's terminals. herdr has this as an

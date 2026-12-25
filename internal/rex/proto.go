@@ -91,6 +91,18 @@ type CreateOptions struct {
 	Prompt string `json:"prompt,omitempty"`
 	// Place is where the app shows a session that it did not make itself.
 	Place *Place `json:"place,omitempty"`
+	// Resumes is a session that is gone, as after a reboot, in whose place
+	// this one is: it offers to go on with the agent that ran there, in
+	// that one's directory (SessionInfo.Resume), and with ResumeNow does so
+	// by itself.
+	Resumes   string `json:"resumes,omitempty"`
+	ResumeNow bool   `json:"resumeNow,omitempty"`
+}
+
+// Resume is an agent's conversation that a session offers to go on with.
+type Resume struct {
+	Agent   string `json:"agent"` // its name, to show
+	Command string `json:"command"`
 }
 
 // Place is where a session opened with the lex command goes: the app gives
@@ -146,6 +158,12 @@ type SessionInfo struct {
 	// Focus tells that "lex focus" asked for its pane, which the app has
 	// yet to show.
 	Focus bool `json:"focus,omitempty"`
+	// Agent is the agent that runs in it, when it could go on after a
+	// reboot, and Resume what the session offers to go on with.
+	Agent  string  `json:"agent,omitempty"`
+	Resume *Resume `json:"resume,omitempty"`
+
+	fg int // the process Program is
 }
 
 // Kept tells whether the session stays once its program ended, for what it

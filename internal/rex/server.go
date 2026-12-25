@@ -28,6 +28,7 @@ type Server struct {
 	sessions map[string]*session
 	order    []string
 	layout   json.RawMessage
+	resumes  map[string]*resumeRecord // by session (resume.go)
 	started  time.Time
 	host     HostInfo
 	hostDone chan struct{}
@@ -73,6 +74,7 @@ func Serve() error {
 		sessions: map[string]*session{}, started: time.Now(), ln: ln,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}),
 	}
+	s.resumes = loadResumes()
 	if b, err := os.ReadFile(filepath.Join(dir, "layout.json")); err == nil && json.Valid(b) {
 		s.layout = b
 	}
@@ -134,6 +136,7 @@ func (s *Server) watchIdle() {
 			return
 		case <-t.C:
 		}
+		s.do(Request{Op: "list"}) // notes the agents, with no app to ask
 		s.forgetExited(exitedKeep)
 		s.mu.Lock()
 		idle := len(s.sessions) == 0 && s.controls == 0 && time.Since(s.idleFrom) > idleTimeout
@@ -313,6 +316,7 @@ func (s *Server) find(ref string) (*session, error) {
 // end ends a session and forgets it.
 func (s *Server) end(ss *session) {
 	ss.kill()
+	defer s.forgetResume(ss.id) // last, as info notes agents until it is gone
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.sessions, ss.id)
@@ -339,7 +343,7 @@ func (s *Server) do(req Request) (any, error) {
 		s.mu.Unlock()
 		infos := make([]SessionInfo, len(all))
 		for i, ss := range all {
-			infos[i] = ss.info()
+			infos[i] = s.info(ss)
 		}
 		return infos, nil
 	case "create":
@@ -357,7 +361,11 @@ func (s *Server) do(req Request) (any, error) {
 		s.createMu.Lock()
 		defer s.createMu.Unlock()
 		if ss, err := s.session(id); err == nil {
-			return ss.info(), nil
+			return s.info(ss), nil
+		}
+		offer := s.offered(o.Resumes)
+		if offer != nil {
+			o.Dir = offer.Dir
 		}
 		if o.Place != nil && o.Prompt == "" {
 			// As the shell it goes next to has it, which the app chose.
@@ -373,10 +381,25 @@ func (s *Server) do(req Request) (any, error) {
 		s.sessions[id] = ss
 		s.order = append(s.order, id)
 		s.mu.Unlock()
-		return ss.info(), nil
+		s.takeOver(o.Resumes, id, offer)
+		if offer != nil && o.ResumeNow {
+			go s.resumeSoon(ss)
+		}
+		return s.info(ss), nil
+	case "resume", "dismiss":
+		ss, err := s.session(req.SID)
+		if err != nil {
+			return nil, err
+		}
+		if req.Op == "resume" {
+			return nil, s.resume(ss)
+		}
+		s.forgetResume(ss.id)
+		return nil, nil
 	case "kill":
 		ss, err := s.session(req.SID)
 		if err != nil {
+			s.forgetResume(req.SID)
 			return nil, nil // already gone
 		}
 		s.end(ss)

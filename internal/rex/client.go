@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lex/internal/mux"
@@ -45,6 +46,9 @@ type Client struct {
 	// refused is why the other side ended the last connection, when it
 	// told so and answered nothing since; mu guards it.
 	refused error
+	// server is when the server started, as it last said, for a stream to
+	// tell whether it is another than the one it attached to.
+	server atomic.Int64
 }
 
 // Options make a client of a server reached otherwise than through the
@@ -382,7 +386,9 @@ func (c *Client) call(req Request, out any) error {
 }
 
 func (c *Client) Hello() (h Hello, err error) {
-	err = c.call(Request{Op: "hello"}, &h)
+	if err = c.call(Request{Op: "hello"}, &h); err == nil {
+		c.server.Store(h.Started.UnixNano())
+	}
 	return
 }
 
@@ -405,6 +411,12 @@ func (c *Client) Resize(sid string, cols, rows int) error {
 // Seen tells the server that the user saw that a session's program is done
 // or failed (SessionInfo.Status), for every window to show.
 func (c *Client) Seen(sid string) error { return c.call(Request{Op: "seen", SID: sid}, nil) }
+
+// Resume goes on with the agent the session offers (SessionInfo.Resume),
+// and Dismiss drops the offer.
+func (c *Client) Resume(sid string) error { return c.call(Request{Op: "resume", SID: sid}, nil) }
+
+func (c *Client) Dismiss(sid string) error { return c.call(Request{Op: "dismiss", SID: sid}, nil) }
 
 // Focus asks the app to show the session's pane, and Focused tells that it
 // did. ref is a session's ID or the start of one.
@@ -502,6 +514,10 @@ type Stream struct {
 	// lost tells that the stream ended with the connection to the server
 	// rather than with its session.
 	lost bool
+	// server is the one its session is of (Client.server), and restarted
+	// tells that the stream ended as another took its place.
+	server    int64
+	restarted bool
 	// cols and rows are the terminal's size; sentCols and sentRows the
 	// size the server was told last.
 	cols, rows         int
@@ -519,7 +535,7 @@ const resetTerminal = "\x1bc\x1b[3J"
 
 // Stream returns a stream of the session sid, which attaches lazily.
 func (c *Client) Stream(sid string, cols, rows int) *Stream {
-	s := &Stream{c: c, sid: sid, cols: cols, rows: rows}
+	s := &Stream{c: c, sid: sid, cols: cols, rows: rows, server: c.server.Load()}
 	s.cond = sync.NewCond(&s.mu)
 	time.AfterFunc(400*time.Millisecond, func() {
 		s.attach()
@@ -611,6 +627,13 @@ func (s *Stream) reattach(old net.Conn) bool {
 			continue
 		}
 		if !liveSession(infos, s.sid) {
+			h, err := s.c.Hello()
+			if err != nil {
+				continue // lost again
+			}
+			s.mu.Lock()
+			s.restarted = s.server != 0 && h.Started.UnixNano() != s.server
+			s.mu.Unlock()
 			return false
 		}
 		s.mu.Lock()
@@ -731,6 +754,14 @@ func (s *Stream) Read(p []byte) (int, error) {
 			return 0, err
 		}
 	}
+}
+
+// Restarted tells that the stream ended because the server was started
+// anew, as after a reboot of its machine, and has none of its sessions.
+func (s *Stream) Restarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.restarted
 }
 
 // Lost tells that the stream ended with the connection to the server,
