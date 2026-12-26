@@ -108,6 +108,9 @@ type settings struct {
 	// ResumeAgents goes on with the agents of panes whose machine
 	// restarted by itself, where Lex else offers it (resume.go).
 	ResumeAgents bool `json:"resumeAgents,omitempty"`
+	// UpdateServers updates the session servers of other machines by
+	// itself, where Lex else asks (hostupdate.go).
+	UpdateServers bool `json:"updateServers,omitempty"`
 }
 
 const (

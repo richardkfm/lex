@@ -634,6 +634,106 @@ func TestDeclineSkill(t *testing.T) {
 	}
 }
 
+// After an update of Lex, the session server a machine runs is replaced
+// once the user says so, under what runs there.
+func TestHostUpdate(t *testing.T) {
+	saved, version := prefs, ownVersion
+	t.Cleanup(func() { prefs, ownVersion = saved, version })
+	prefs = settings{FontSize: defaultFontSize}
+	a, tt := newRemoteTestApp(t)
+	servers := os.Getenv("LEX_REMOTE_SERVERS")
+	os.WriteFile(filepath.Join(os.Getenv("FAKE_HOME"), ".profile"), []byte("PS1='$ '\n"), 0o644)
+	a.newHostTab("test-host")
+	p := a.tab().Focus
+	waitFor(t, tt, "the shell", func() bool { return !p.pending && paneShows(p, "$") })
+	if hc := a.hosts["test-host"]; hc.oldServer || hc.offerUpdate {
+		t.Fatalf("an update offered to its own server, %s", hc.hello.Exe)
+	}
+	p.stream.Write([]byte("V=kept; echo here\n"))
+	waitFor(t, tt, "the output", func() bool { return paneShows(p, "\nhere") })
+	sid := p.SID
+
+	// update has Lex come with another server, which a byte at the end
+	// makes it, and connect again.
+	update := func(name string) {
+		t.Helper()
+		arch := "linux-" + runtime.GOARCH
+		next := filepath.Join(t.TempDir(), name)
+		os.MkdirAll(filepath.Join(next, arch), 0o755)
+		for _, f := range []string{"lex-server", "libghostty-vt.so"} {
+			b, err := os.ReadFile(filepath.Join(servers, arch, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f == "lex-server" {
+				b = append(b, name...)
+			}
+			os.WriteFile(filepath.Join(next, arch, f), b, 0o755)
+		}
+		t.Setenv("LEX_REMOTE_SERVERS", next)
+		a.disconnectHost("test-host")
+		waitFor(t, tt, "the host to go", func() bool { return a.hosts["test-host"] == nil })
+		a.newHostTab("test-host")
+		waitFor(t, tt, "the session", func() bool {
+			for i, tab := range a.tabs {
+				for _, q := range tab.panes() {
+					if q.SID == sid && !q.pending && paneShows(q, "$") {
+						p, a.active = q, i
+						return true
+					}
+				}
+			}
+			return false
+		})
+	}
+	goesOn := func(word string) {
+		t.Helper()
+		p.stream.Write([]byte("echo " + word + "-$V\n"))
+		waitFor(t, tt, word, func() bool { return paneShows(p, word+"-kept") })
+		if p.closed || p.SID != sid || !a.hosts["test-host"].usable() {
+			t.Errorf("the pane: %+v", p)
+		}
+	}
+	update("two")
+	hc := a.hosts["test-host"]
+	waitFor(t, tt, "the offer", func() bool {
+		return containsText(tt.Texts(), "test-host still runs the session server of an older Lex")
+	})
+	old := hc.hello
+	goesOn("before")
+	clicker(t, tt)("Update")
+	waitFor(t, tt, "the update", func() bool { return !hc.updating && !hc.oldServer })
+	if h := hc.hello; a.err != "" || h.Exe == old.Exe || h.PID != old.PID || !hc.link.Ours(h.Exe) {
+		t.Fatalf("%q, %+v; before %+v", a.err, h, old)
+	}
+	if containsText(tt.Texts(), "older Lex") {
+		t.Error("the offer stays")
+	}
+	goesOn("after")
+
+	// By itself with the setting, but only to a newer version.
+	prefs.UpdateServers = true
+	update("three")
+	hc = a.hosts["test-host"]
+	waitFor(t, tt, "the offer again", func() bool { return hc.offerUpdate })
+	ownVersion = func() string { return "99.0.0" }
+	update("four")
+	hc = a.hosts["test-host"]
+	waitFor(t, tt, "the update by itself", func() bool { return hc.hello.PID != 0 && !hc.updating && !hc.oldServer })
+	goesOn("last")
+}
+
+func TestCompareVersions(t *testing.T) {
+	for _, tt := range []struct {
+		v, w string
+		want int
+	}{{"1.2.3", "1.2.3", 0}, {"1.2.3", "1.10.0", -1}, {"0.13.0", "0.12.9", 1}, {"", "0.0.0", 0}, {"1.2", "1.2.1", -1}, {"1.2.3-dev", "1.2.3", 0}} {
+		if got := compareVersions(tt.v, tt.w); max(-1, min(got, 1)) != tt.want {
+			t.Errorf("%q and %q: %d", tt.v, tt.w, got)
+		}
+	}
+}
+
 // A machine that restarts while the window shows its panes: they come back
 // as new shells where they were, and offer to go on with their agents.
 func TestHostReboots(t *testing.T) {

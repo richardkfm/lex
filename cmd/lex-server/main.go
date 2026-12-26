@@ -10,6 +10,9 @@
 //	                      which it starts when none runs
 //	lex-server check      loads the library and makes a terminal: what Lex
 //	                      runs once it put the server on a machine
+//	lex-server try        restores the sessions on standard input for a
+//	                      trial: what a running server has another build
+//	                      do before that takes its place
 //	lex-server list …     the command line of the panes (internal/cli), as
 //	                      "lex" in the panes it runs; help prints its usage
 package main
@@ -29,6 +32,7 @@ func main() {
 		switch os.Args[1] {
 		case "-server":
 			log.SetPrefix("[server] ")
+			rex.Upgradable = true
 			if err := rex.Serve(); err != nil {
 				log.Fatal(err)
 			}
@@ -39,6 +43,12 @@ func main() {
 				os.Exit(1)
 			}
 			fmt.Println("ok")
+			return
+		case "try":
+			if err := rex.TryHandover(os.Stdin); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 			return
 		case "bridge":
 			// Standard output carries the streams: what the bridge logs

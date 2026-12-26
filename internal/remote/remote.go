@@ -14,10 +14,12 @@
 package remote
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -201,14 +203,51 @@ func (l *Link) Status() Status {
 // Dial opens a connection to the machine's session server: what
 // rex.Options.Dial takes. It waits while the link connects, and fails
 // once the link is stopped or closed.
-func (l *Link) Dial() (net.Conn, error) {
+func (l *Link) Dial() (net.Conn, error) { return l.dial(rex.BridgeTarget) }
+
+// Ours tells whether exe, a session server's executable (Hello.Exe), is
+// the one this Lex puts on machines.
+func (l *Link) Ours(exe string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, b := range l.bundles {
+		if path.Base(path.Dir(exe)) == b.id {
+			return true
+		}
+	}
+	return false
+}
+
+// Upgrade puts this Lex's session server in place of the one that runs on
+// the machine, whose sessions go on. When it fails, that one does too.
+func (l *Link) Upgrade() error {
+	c, err := l.dial(rex.UpgradeTarget)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	defer time.AfterFunc(upgradeTimeout, func() { c.Close() }).Stop()
+	var a rex.UpgradeAnswer
+	if err := json.NewDecoder(c).Decode(&a); err != nil {
+		return fmt.Errorf("no answer: %w", err)
+	}
+	if a.Error != "" {
+		return errors.New(a.Error)
+	}
+	return nil
+}
+
+// upgradeTimeout is longer than a server tries.
+const upgradeTimeout = 45 * time.Second
+
+func (l *Link) dial(target string) (net.Conn, error) {
 	for {
 		l.mu.Lock()
 		s, st, changed := l.sess, l.status, l.changed
 		l.mu.Unlock()
 		switch {
 		case s != nil:
-			if c, err := s.Open(rex.BridgeTarget); err == nil {
+			if c, err := s.Open(target); err == nil {
 				return c, nil
 			}
 		case st.State == Stopped:

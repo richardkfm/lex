@@ -41,7 +41,13 @@ func uploadClient(t *testing.T, serve func(net.Conn)) *Client {
 	}}
 }
 
-func serveUpload(conn net.Conn) { (&Server{}).handle(conn) }
+func serveUpload(conn net.Conn) { handleAlone(conn) }
+
+// handleAlone serves a connection, with no server around it.
+func handleAlone(conn net.Conn) {
+	s := &Server{conns: map[*lineConn]struct{}{}}
+	s.handle(s.lines(conn, nil))
+}
 
 func uploads(t *testing.T) (files []string) {
 	files, err := filepath.Glob(filepath.Join(uploadsDir(), "*", "*"))

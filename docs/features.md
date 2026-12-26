@@ -53,8 +53,9 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   first, and pressed again to the next. The session server keeps the status, so it is right
   also after the window was closed or the link was down. There is nothing
   to turn on, but sessions of an older Lex don't have it: run **Quit and
-  End All Sessions** once after upgrading, and end the sessions on your
-  remote machines.
+  End All Sessions** once after upgrading, and
+  [update the server](remote.md#after-an-update-of-lex) of your remote
+  machines, or end their sessions.
 - **Tab icons** stack the tiles of a tab's programs, the focused pane's in
   front, as Rex does: little rimmed cards in their programs' colors, the
   others peeking out behind. Tabs reorder by dragging, rename by double-click, and

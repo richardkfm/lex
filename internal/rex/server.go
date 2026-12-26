@@ -3,7 +3,6 @@
 package rex
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -33,12 +32,18 @@ type Server struct {
 	host     HostInfo
 	hostDone chan struct{}
 	ln       net.Listener
+	lock     *os.File
 	exe      string
 	exeTime  time.Time
 	controls int
 	idleFrom time.Time
 	quit     chan struct{}
 	quitOnce sync.Once
+	// conns are the connections that send requests, and parked is told
+	// that the server accepts no more, both for an upgrade (upgrade.go).
+	conns     map[*lineConn]struct{}
+	parked    chan struct{}
+	upgrading sync.Mutex
 }
 
 // idleTimeout is how long a server with no sessions and no app waits
@@ -48,6 +53,9 @@ const idleTimeout = 10 * time.Minute
 // Serve runs the server until it is shut down: it returns an error at
 // once when another server already runs.
 func Serve() error {
+	if h := takeHandover(); h != nil {
+		return h.serve()
+	}
 	dir := Dir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -65,17 +73,27 @@ func Serve() error {
 	}
 	sock := SocketPath()
 	os.Remove(sock)
-	ln, err := net.Listen("unix", sock)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		return err
 	}
 	os.Chmod(sock, 0o600)
-	s := &Server{
-		sessions: map[string]*session{}, started: time.Now(), ln: ln,
+	return newServer(ln, lock, time.Now()).serve()
+}
+
+func newServer(ln net.Listener, lock *os.File, started time.Time) *Server {
+	return &Server{
+		sessions: map[string]*session{}, started: started, ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}),
+		conns: map[*lineConn]struct{}{}, parked: make(chan struct{}, 1),
+		resumes: loadResumes(),
 	}
-	s.resumes = loadResumes()
-	if b, err := os.ReadFile(filepath.Join(dir, "layout.json")); err == nil && json.Valid(b) {
+}
+
+// serve serves until the server is shut down.
+func (s *Server) serve() error {
+	ln, sock := s.ln, SocketPath()
+	if b, err := os.ReadFile(filepath.Join(Dir(), "layout.json")); err == nil && json.Valid(b) {
 		s.layout = b
 	}
 	s.exe, s.exeTime = Executable()
@@ -114,6 +132,9 @@ func Serve() error {
 				return nil
 			default:
 			}
+			if park(err, s.parked) {
+				continue
+			}
 			if errors.Is(err, net.ErrClosed) {
 				return err
 			}
@@ -123,7 +144,7 @@ func Serve() error {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		go s.handle(conn)
+		go s.handle(s.lines(conn, nil))
 	}
 }
 
@@ -136,8 +157,10 @@ func (s *Server) watchIdle() {
 			return
 		case <-t.C:
 		}
+		gate.RLock()
 		s.do(Request{Op: "list"}) // notes the agents, with no app to ask
 		s.forgetExited(exitedKeep)
+		gate.RUnlock()
 		s.mu.Lock()
 		idle := len(s.sessions) == 0 && s.controls == 0 && time.Since(s.idleFrom) > idleTimeout
 		s.mu.Unlock()
@@ -185,15 +208,21 @@ func (s *Server) forgetExited(keep time.Duration) {
 
 func (s *Server) shutdown() { s.quitOnce.Do(func() { close(s.quit) }) }
 
-func (s *Server) handle(conn net.Conn) {
-	r := bufio.NewReaderSize(conn, 64<<10)
-	first, err := r.ReadBytes('\n')
+func (s *Server) handle(c *lineConn) {
+	conn, r := c.conn, c.r
+	first, err := c.next()
 	if err != nil {
+		s.release(c)
 		conn.Close()
 		return
 	}
 	var a Attach
-	if json.Unmarshal(first, &a) == nil && a.Op == "attach" {
+	json.Unmarshal(first, &a)
+	switch a.Op {
+	case "attach", "upload", "forward":
+		s.release(c) // it sends no more lines
+	}
+	if a.Op == "attach" {
 		s.mu.Lock()
 		ss := s.sessions[a.SID]
 		s.mu.Unlock()
@@ -206,7 +235,7 @@ func (s *Server) handle(conn net.Conn) {
 		// What the reader buffered past the first line is input.
 		if n := r.Buffered(); n > 0 {
 			b, _ := r.Peek(n)
-			ss.input(b)
+			ss.typed(b)
 		}
 		ss.attach(conn, a.Cols, a.Rows)
 		return
@@ -214,7 +243,9 @@ func (s *Server) handle(conn net.Conn) {
 	if a.Op == "upload" {
 		var u uploadStart
 		if err := json.Unmarshal(first, &u); err == nil {
+			gate.RLock() // an upgrade would cut it off
 			takeUpload(conn, r, u)
+			gate.RUnlock()
 			return
 		}
 	}
@@ -225,11 +256,11 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 	}
-	s.control(conn, r, first)
+	s.control(c, first)
 }
 
 // control serves a control connection: a request per line.
-func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
+func (s *Server) control(c *lineConn, line []byte) {
 	s.mu.Lock()
 	s.controls++
 	s.mu.Unlock()
@@ -238,29 +269,41 @@ func (s *Server) control(conn net.Conn, r *bufio.Reader, first []byte) {
 		s.controls--
 		s.idleFrom = time.Now()
 		s.mu.Unlock()
-		conn.Close()
+		s.release(c)
+		c.conn.Close()
 	}()
 	var wmu sync.Mutex
 	reply := func(res Response) {
 		b, _ := json.Marshal(res)
 		wmu.Lock()
-		conn.Write(append(b, '\n'))
+		c.conn.Write(append(b, '\n'))
 		wmu.Unlock()
 	}
-	line := first
 	for {
 		var req Request
-		if err := json.Unmarshal(line, &req); err == nil {
+		if err := json.Unmarshal(line, &req); err == nil && req.Op == "upgrade" {
+			// A success is for the new server to answer.
+			go func() {
+				if err := s.upgrade(req.Exe, c, req.ID); err != nil {
+					reply(Response{ID: req.ID, Error: err.Error()})
+				}
+			}()
+		} else if err == nil {
+			c.enter(line)
+			answer := func() {
+				reply(s.request(req))
+				gate.RUnlock()
+			}
 			// Kills wait for the session to end, and finding who listens
 			// on the ports reads all of /proc: answer them aside.
 			if req.Op == "kill" || req.Op == "close" || req.Op == "ports" {
-				go func() { reply(s.request(req)) }()
+				go answer()
 			} else {
-				reply(s.request(req))
+				answer()
 			}
 		}
 		var err error
-		line, err = r.ReadBytes('\n')
+		line, err = c.next()
 		if err != nil {
 			return
 		}
@@ -333,7 +376,8 @@ func (s *Server) do(req Request) (any, error) {
 		case <-s.hostDone:
 		case <-time.After(3 * time.Second):
 		}
-		return Hello{Version: ProtocolVersion, PID: os.Getpid(), Started: s.started, Host: s.host, Exe: s.exe, ExeTime: s.exeTime}, nil
+		return Hello{Version: ProtocolVersion, PID: os.Getpid(), Started: s.started, Host: s.host, Exe: s.exe, ExeTime: s.exeTime,
+			App: AppVersion, Upgrades: Upgradable}, nil
 	case "list":
 		s.mu.Lock()
 		all := make([]*session, 0, len(s.order))

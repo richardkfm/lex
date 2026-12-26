@@ -46,6 +46,7 @@ type session struct {
 	vt         *vt.Terminal
 	output     uint64
 	modes      modes
+	tail       []byte // the sequence its output stopped in (unfinished)
 	status     statuses
 	bells      atomic.Int64
 	clients    map[*attached]struct{}
@@ -53,6 +54,7 @@ type session struct {
 	lastInput  time.Time
 	resync     *time.Timer
 	exited     bool
+	waited     bool // the process ended with code, exited or not yet
 	code       int
 	exitedAt   time.Time
 	focus      bool // asked for with "focus", and not shown yet
@@ -60,6 +62,10 @@ type session struct {
 	done       chan struct{}
 	// replies holds the answers to the program under way (answer).
 	replies chan struct{}
+	// read is closed once the program's output ended, and parked told
+	// that reading it stopped for an upgrade.
+	read   chan struct{}
+	parked chan struct{}
 }
 
 // attached is a connection attached to a session, whose output a
@@ -159,38 +165,54 @@ func newSession(id string, o CreateOptions) (*session, error) {
 	s := &session{
 		id: id, shell: name, created: time.Now(), p: p,
 		command: runsCommand(o.Command), place: o.Place, prompt: o.Prompt, dir: dir,
-		clients: map[*attached]struct{}{},
-		cols:    cols, rows: rows, done: make(chan struct{}),
-		replies: make(chan struct{}, 8),
+		cols: cols, rows: rows,
 	}
 	s.status.token = token
-	// What the emulator would answer programs is dropped: the windows'
-	// terminals answer them, but for the status protocol (status.go).
-	term, err := vt.New(cols, rows, scrollback, func() { s.bells.Add(1) })
-	if err != nil {
+	if err := s.emulate(); err != nil {
 		p.hangup()
 		return nil, err
 	}
+	s.run()
+	return s, nil
+}
+
+// emulate makes the session's screen, and what else it needs to run.
+func (s *session) emulate() error {
+	s.clients = map[*attached]struct{}{}
+	s.done, s.read, s.parked = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	s.replies = make(chan struct{}, 8)
+	// What the emulator would answer programs is dropped: the windows'
+	// terminals answer them, but for the status protocol (status.go).
+	term, err := vt.New(s.cols, s.rows, scrollback, func() { s.bells.Add(1) })
 	s.vt = term
-	read := make(chan struct{})
+	return err
+}
+
+// run follows the session's program until it ends.
+func (s *session) run() {
 	go func() {
-		s.read()
-		close(read)
+		s.readOutput()
+		close(s.read)
 	}()
 	go func() {
-		code := p.wait()
+		if !s.waited {
+			code := s.p.wait()
+			s.mu.Lock()
+			s.waited, s.code = true, code
+			s.mu.Unlock()
+		}
 		// What it printed last is still to read; then hang up whatever
 		// else holds the terminal, as terminal apps do.
 		select {
-		case <-read:
+		case <-s.read:
 		case <-time.After(150 * time.Millisecond):
 		}
 		// Closed also when reading ended by itself, so that a session
 		// whose shell ended keeps no descriptor.
-		p.close()
-		<-read
+		s.p.close()
+		<-s.read
 		s.mu.Lock()
-		s.exited, s.code, s.exitedAt = true, code, time.Now()
+		s.exited, s.exitedAt = true, time.Now()
 		for a := range s.clients {
 			a.finish()
 		}
@@ -201,7 +223,6 @@ func newSession(id string, o CreateOptions) (*session, error) {
 			s.vt.Close()
 		}
 	}()
-	return s, nil
 }
 
 // runsCommand tells whether what a session starts is a command, and not a
@@ -263,7 +284,13 @@ func sessionEnv(id string, extra []string) []string {
 		// PATH, and LEX_BIN is the executable it runs).
 		"LEX_DIR="+Dir(),
 	)
-	if bin := binPath(); bin != "" {
+	bin := binPath()
+	if Upgradable {
+		// The executable may go once another took its place: not so the
+		// command, which runs the one that serves.
+		bin = filepath.Join(shimDir(), "lex")
+	}
+	if bin != "" {
 		env = append(env, "LEX_BIN="+bin)
 	}
 	if !hasLang {
@@ -272,7 +299,7 @@ func sessionEnv(id string, extra []string) []string {
 	return withShimPath(append(env, extra...), shimDir())
 }
 
-func (s *session) read() {
+func (s *session) readOutput() {
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := s.p.read(buf)
@@ -281,6 +308,11 @@ func (s *session) read() {
 			s.mu.Lock()
 			s.vt.Feed(data)
 			s.modes.feed(data)
+			if len(s.tail) > 0 {
+				s.tail = unfinished(append(s.tail, data...))
+			} else {
+				s.tail = unfinished(data)
+			}
 			s.output += uint64(n)
 			s.lastOutput = time.Now()
 			asked := s.status.feed(data, s.lastOutput)
@@ -303,7 +335,7 @@ func (s *session) read() {
 				s.answer(statusReply)
 			}
 		}
-		if err != nil {
+		if err != nil && !park(err, s.parked) {
 			return
 		}
 	}
@@ -364,7 +396,7 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {
-			s.input(buf[:n])
+			s.typed(buf[:n])
 		}
 		if err != nil {
 			break
@@ -376,6 +408,13 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 		a.finish()
 	}
 	s.mu.Unlock()
+}
+
+// typed is input from a window.
+func (s *session) typed(p []byte) {
+	gate.RLock()
+	defer gate.RUnlock()
+	s.input(p)
 }
 
 func (s *session) input(p []byte) error {

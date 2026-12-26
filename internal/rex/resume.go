@@ -557,7 +557,10 @@ func (s *Server) resumeSoon(ss *session) {
 			return
 		}
 		if in.Idle && !in.LastOutput.IsZero() && time.Since(in.LastOutput) > shellQuiet {
-			if err := s.resume(ss); err != nil {
+			gate.RLock()
+			err := s.resume(ss)
+			gate.RUnlock()
+			if err != nil {
 				log.Printf("rex: resuming in %s: %v", ss.id, err)
 			}
 			return
