@@ -70,6 +70,11 @@ type hostConn struct {
 	// offerKey tells that logging in took a password: Lex offers to set up
 	// a key for the next times.
 	offerKey bool
+	// skill is what the host has of agents and of the skill for them, once
+	// asked (hostskill.go); offerSkill tells that Lex offers to install it.
+	skill      *rex.SkillInfo
+	skillAsked bool
+	offerSkill bool
 	// forwards are the host's ports open here (forward.go). ports are
 	// those programs listen on there, as asked last, unless portsErr;
 	// watch counts the popovers that asked, and portField is theirs.
@@ -304,6 +309,7 @@ func (a *App) runWaiting(hc *hostConn) {
 		fn(hc.client)
 	}
 	a.restoreForwards(hc)
+	a.checkSkill(hc)
 	if kills := hc.kills; len(kills) > 0 {
 		hc.kills = nil
 		c := hc.client
@@ -734,6 +740,9 @@ type recentFile struct {
 	// Ended are the sessions closed on each host that have yet to end
 	// there, as the host was away: they do as Lex connects to it again.
 	Ended map[string][]string `json:"ended,omitempty"`
+	// Skill has the user's answer on each host asked about: whether Lex
+	// installs its skill for agents there.
+	Skill map[string]bool `json:"skill,omitempty"`
 	// Forwards are the ports of each host the user has open here.
 	Forwards map[string][]int `json:"forwards,omitempty"`
 }

@@ -207,6 +207,8 @@ type App struct {
 	// skillErr is why the settings could not install or remove the
 	// Claude Code skill, the last time they tried.
 	skillErr string
+	// sharedErr is the same for the skill in ~/.agents/skills.
+	sharedErr string
 	// codexErr is the same for Codex's AGENTS.md.
 	codexErr string
 }

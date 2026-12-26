@@ -549,3 +549,86 @@ echo over > over
 		return q != nil && len(q.Tab.panes()) == 2 && b.paneOf("test-host", p.SID) == q.Tab.Root.A.Pane
 	})
 }
+
+// Lex asks once for each machine with agents whether to install the skill
+// there, writes nothing before a yes, and updates it from then on.
+func TestHostSkill(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "") // before the machine starts
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".config/opencode"), 0o755)
+	read := func(dir string) string {
+		b, _ := os.ReadFile(filepath.Join(home, dir, "skills/lex-panes/SKILL.md"))
+		return string(b)
+	}
+	const question = "Teach Claude Code and OpenCode on test-host"
+	asks := func() bool { return containsText(tt.Texts(), question) }
+	p := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the question", func() bool { return p.SID != "" && asks() })
+	if read(".claude") != "" || read(".agents") != "" {
+		t.Error("written before the answer")
+	}
+	a.selectTab(0)
+	tt.Frame()
+	if asks() {
+		t.Error("asked in a tab of this computer")
+	}
+	a.selectTab(1)
+	tt.Frame()
+	click := clicker(t, tt)
+	click("Install")
+	waitFor(t, tt, "the skill", func() bool { return read(".claude") == string(agentSkill) && read(".agents") == string(agentSkill) })
+	waitFor(t, tt, "the answer kept", func() bool { return hostsFile().Skill["test-host"] && !asks() })
+
+	// The next launch asks nothing, and writes the skill of its Lex.
+	os.WriteFile(filepath.Join(home, ".claude/skills/lex-panes/SKILL.md"), []byte(agentSkillMark+" an earlier one -->"), 0o644)
+	a.saveNow()
+	a.closeHosts()
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	waitFor(t, bt, "the update", func() bool { return read(".claude") == string(agentSkill) })
+	waitFor(t, bt, "the state", func() bool { hc := b.hosts["test-host"]; return hc.skill != nil && hc.skill.Installed })
+	if containsText(bt.Texts(), question) {
+		t.Error("asked again")
+	}
+
+	// The host chip's popover removes it, for good.
+	b.hostOpen.Set(true)
+	bt.Frame()
+	if !containsText(bt.Texts(), "Skill for agents") {
+		t.Fatalf("no row in the popover: %q", bt.Texts())
+	}
+	b.setSkill("test-host", false)
+	waitFor(t, bt, "the removal", func() bool { return read(".claude") == "" && read(".agents") == "" })
+	waitFor(t, bt, "the answer", func() bool { yes, ok := hostsFile().Skill["test-host"]; return ok && !yes })
+}
+
+// After Don't Install, a machine is not asked about again.
+func TestDeclineSkill(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	a.newTab("test-host", "")
+	waitFor(t, tt, "the question", func() bool { return containsText(tt.Texts(), "Teach Codex on test-host") })
+	clicker(t, tt)("Don't Install")
+	if yes, ok := hostsFile().Skill["test-host"]; !ok || yes || a.skillOffer() != "" {
+		t.Error("the answer is not kept")
+	}
+	hc := a.hosts["test-host"]
+	hc.skillAsked, hc.skill = false, nil
+	a.checkSkill(hc)
+	waitFor(t, tt, "the state", func() bool { return hc.skill != nil })
+	if a.skillOffer() != "" {
+		t.Error("asked again")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".codex", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Error("something was written")
+	}
+}

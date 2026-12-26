@@ -109,21 +109,27 @@ func (a *App) settingsPanel() {
 	ui.Text("Saved in "+tildePath(settingsPath())).Style(s.FontSize(11), s.SingleLine(true), s.MinWidth(0), a.faintColor())
 }
 
-// agentSettings draws the switches of the Claude Code skill and of
+// agentSettings draws the switches of the skills and of
 // the Codex instructions, and why Lex could not install or remove one.
 func (a *App) agentSettings() {
 	where := "~/.claude/skills/lex-panes"
-	if dir, err := agentSkillDir(); err == nil {
+	if dir, err := rex.ClaudeSkillDir(); err == nil {
 		where = tildePath(dir)
 	}
-	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to list them and send to one with lex, as \"send it to the pane on the right\" asks. Lex installs it in "+where+", and removes it when off.",
+	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to work with the others through lex: send to one, open one, wait for it, as \"have Codex review this in a new pane\" asks. Lex installs it in "+where+", and removes it when off.",
 		func() bool { return prefs.AgentSkill }, func() {
 			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
 			claudeGuide.switchTo(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
 		})
 	a.agentGuideError(&a.skillErr)
+	a.toggleRow("Skill for other agents", "Teaches OpenCode, Gemini CLI, Copilot CLI and others the same, in ~/.agents/skills/lex-panes, which they share.",
+		func() bool { return prefs.SharedSkill }, func() {
+			a.changeSettings(func(s *settings) { s.SharedSkill = !s.SharedSkill })
+			sharedGuide.switchTo(prefs.SharedSkill, func(msg string) { a.update(func() { a.sharedErr = msg }) })
+		})
+	a.agentGuideError(&a.sharedErr)
 	agents := "~/.codex/AGENTS.md"
-	if path, err := codexAgentsPath(); err == nil {
+	if path, err := rex.CodexAgentsPath(); err == nil {
 		agents = tildePath(path)
 	}
 	a.toggleRow("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",

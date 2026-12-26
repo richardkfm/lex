@@ -59,9 +59,9 @@ and open the page it changed in your own browser, without `scp` or
 2. **`lex split`, `new`, `close`, `focus`**: done. Open a pane with a command in
    a directory, and print its ID. They work while no window is open: Lex
    shows the panes when it connects. *(Rex, herdr, Zellij)*
-3. **Teach the agents**, S: the Claude Code skill and Codex's instructions
-   cover both, OpenCode and other agents learn them too, and Lex offers to
-   install them on remote machines.
+3. **Teach the agents**: done. The Claude Code skill and Codex's instructions
+   cover both, a shared skill teaches OpenCode, Gemini CLI and Copilot CLI, and
+   Lex asks once for each remote machine whether to install them there.
 
 **Done when** an agent on a remote machine starts a second one beside it,
 waits for it and reads its answer, while your computer is off.
