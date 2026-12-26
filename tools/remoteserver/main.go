@@ -40,7 +40,7 @@ func main() {
 	fetch := flag.String("fetch", "", "architectures whose server Lex downloads, comma-separated")
 	url := flag.String("url", "", "with -fetch: where the archives are uploaded, as https://github.com/<owner>/<repo>/releases/download/<tag>")
 	dist := flag.String("out", "dist", "with -fetch: the directory to put the archives in")
-	version := flag.String("version", "", "the version in the archives' names (default: mygo.json's)")
+	version := flag.String("version", "", "the version of Lex the servers are of, also in the archives' names (default: mygo.json's)")
 	flag.Parse()
 	if *fetch != "" && *url == "" {
 		log.Fatal("-fetch needs -url")
@@ -53,7 +53,7 @@ func main() {
 	}
 	for _, arch := range list(*bundle) {
 		dir := filepath.Join(out, "linux-"+arch)
-		build(arch, dir)
+		build(arch, dir, *version)
 		fmt.Printf("%s: the server for Linux %s\n", dir, arch)
 	}
 	for _, arch := range list(*fetch) {
@@ -62,7 +62,7 @@ func main() {
 			log.Fatal(err)
 		}
 		defer os.RemoveAll(tmp)
-		build(arch, tmp)
+		build(arch, tmp, *version)
 		tgz, id, err := remote.Pack(tmp)
 		if err != nil {
 			log.Fatal(err)
@@ -97,12 +97,13 @@ func list(s string) []string {
 	return l
 }
 
-// build puts lex-server for Linux arch and its library in dir.
-func build(arch, dir string) {
+// build puts lex-server for Linux arch, of this version of Lex, and its
+// library in dir.
+func build(arch, dir, version string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Fatal(err)
 	}
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", filepath.Join(dir, "lex-server"), "./cmd/lex-server")
+	cmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w -X lex/internal/rex.AppVersion="+version, "-o", filepath.Join(dir, "lex-server"), "./cmd/lex-server")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {

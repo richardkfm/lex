@@ -51,6 +51,8 @@ type Request struct {
 	// Teaching is what "teach" installs for the machine's agents, or
 	// removes when it is nil.
 	Teaching *Teaching `json:"teaching,omitempty"`
+	// Exe is the server that "upgrade" puts in place of this one.
+	Exe string `json:"exe,omitempty"`
 }
 
 // Capture is the server's answer to "capture": the text a session shows.
@@ -182,6 +184,10 @@ type Hello struct {
 	// its own, to replace a server of an older build.
 	Exe     string    `json:"exe,omitempty"`
 	ExeTime time.Time `json:"exeTime,omitzero"`
+	// App is the version of Lex the server is of, and Upgrades tells that
+	// another's can take its place without ending sessions (upgrade.go).
+	App      string `json:"app,omitempty"`
+	Upgrades bool   `json:"upgrades,omitempty"`
 }
 
 // HostInfo describes the machine the server runs on.

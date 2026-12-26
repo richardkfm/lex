@@ -1,0 +1,385 @@
+package rex
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var serverBuilds struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
+// buildServers builds lex-server as two versions of Lex, each with its
+// library, and returns their paths.
+func buildServers(t *testing.T) (one, two string) {
+	t.Helper()
+	b := &serverBuilds
+	b.once.Do(func() {
+		b.dir, b.err = os.MkdirTemp("", "lex-upgrade")
+		for _, v := range []string{"1.0.0", "2.0.0"} {
+			if b.err != nil {
+				return
+			}
+			cmd := exec.Command("go", "build", "-ldflags=-X lex/internal/rex.AppVersion="+v, "-o", filepath.Join(b.dir, v)+"/", "lex/cmd/lex-server")
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				b.err = fmt.Errorf("%w: %s", err, out)
+				return
+			}
+			b.err = os.Symlink(LibraryPath, filepath.Join(b.dir, v, "libghostty-vt.so"))
+		}
+	})
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	return filepath.Join(b.dir, "1.0.0", "lex-server"), filepath.Join(b.dir, "2.0.0", "lex-server")
+}
+
+// startServer runs the server exe in a directory of its own.
+func startServer(t *testing.T, exe string) *Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LEX_DIR", dir)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("PS1", "$ ")
+	t.Setenv("ENV", "")
+	t.Setenv("MYGO_GHOSTTY_VT", "")
+	t.Setenv("HOME", dir)
+	logs, err := os.Create(filepath.Join(dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-server")
+	cmd.Stdout, cmd.Stderr = logs, logs
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { cmd.Wait(); close(ended) }()
+	var c *Client
+	for i := 0; ; i++ {
+		if c, err = Dial(); err == nil {
+			break
+		} else if i == 200 {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Cleanup(func() {
+		c.Shutdown()
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			cmd.Process.Kill()
+			t.Error("the server runs on")
+		}
+		c.Close()
+		logs.Close()
+		if b, _ := os.ReadFile(logs.Name()); t.Failed() {
+			t.Logf("the server's log:\n%s", b)
+		}
+		os.RemoveAll(dir)
+	})
+	return c
+}
+
+// askUpgrade asks the server for exe in its place, as the bridge does.
+func askUpgrade(t *testing.T, exe string) error {
+	t.Helper()
+	conn, err := localDial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	return requestUpgrade(conn, exe)
+}
+
+func untilShows(t *testing.T, c *Client, sid, want string) {
+	t.Helper()
+	var text string
+	for range 200 {
+		cp, err := c.Capture(sid, 0, true)
+		if text = cp.Text; err == nil && strings.Contains(text, want) {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("no %q in %q", want, text)
+}
+
+func sessionInfo(t *testing.T, c *Client, sid string) SessionInfo {
+	t.Helper()
+	all, err := c.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range all {
+		if in.ID == sid {
+			return in
+		}
+	}
+	t.Fatalf("no session %s in %+v", sid, all)
+	return SessionInfo{}
+}
+
+// Another build takes the place of the server, under sessions of all
+// kinds: what runs goes on, with its screen, and so do connections.
+func TestUpgrade(t *testing.T) {
+	one, two := buildServers(t)
+	c := startServer(t, one)
+	before, err := c.Hello()
+	if err != nil || before.App != "1.0.0" || !before.Upgrades {
+		t.Fatalf("%+v, %v", before, err)
+	}
+	create := func(o CreateOptions) string {
+		t.Helper()
+		o.Cols, o.Rows = 60, 10
+		in, err := c.Create(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	run := func(script string) string { return create(CreateOptions{Command: []string{"/bin/sh", "-c", script}}) }
+
+	shell := create(CreateOptions{})
+	c.SendEnter(shell, []byte("V=kept; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo line-$i; done"), false)
+	untilShows(t, c, shell, "line-15")
+	// Prints on through it all, faster than any one read takes.
+	counter := run("i=0; while [ ! -e $LEX_DIR/enough ]; do i=$((i+1)); echo n$i; done; echo counted; exec sleep 600")
+	// A full-screen program over the shell's screen, whose output stopped
+	// in the middle of a sequence.
+	full := run(`stty -echo; printf 'below\r\n\033]2;the title\007\033[?1049h\033[?2004h\033[2J\033[Habove\033[3'; read x; printf '1mred'; read y; printf '\033[?1049l'; echo "got $x"; exec sleep 600`)
+	// One that reports, and ends with a code.
+	agent := run(`printf '\033]7501;state=working:app=test\033\\'; read x; exit 7`)
+	kept := create(CreateOptions{Command: []string{"/bin/sh", "-c", "echo result; exit 3"}, Place: &Place{Beside: shell}})
+	// One that ends while nobody watches: as the program is replaced, or
+	// just before or after.
+	var brief []string
+	for i := range 8 {
+		brief = append(brief, create(CreateOptions{Command: []string{"/bin/sh", "-c", fmt.Sprintf("sleep 1.%d; exit 5", i)}, Place: &Place{Beside: shell}}))
+	}
+	untilShows(t, c, full, "above")
+	untilShows(t, c, kept, "result")
+	untilShows(t, c, counter, "\nn")
+	stream := readAll(c.Stream(shell, 60, 10))
+	stream.waitFor(t, 0, "line-15")
+	pids := map[string]int{}
+	for _, id := range []string{shell, counter, full, agent} {
+		pids[id] = sessionInfo(t, c, id).PID
+	}
+	// A line of which half was sent, and a connection that said nothing.
+	half, _ := localDial()
+	defer half.Close()
+	half.Write([]byte(`{"id":7,"op":"li`))
+	silent, _ := localDial()
+	defer silent.Close()
+	time.Sleep(100 * time.Millisecond)
+
+	start := time.Now()
+	if err := askUpgrade(t, two); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("it took %v", time.Since(start))
+	after, err := c.Hello() // on the connection it had
+	if err != nil || after.App != "2.0.0" || after.Exe != two || after.PID != before.PID || !after.Started.Equal(before.Started) {
+		t.Fatalf("%+v, %v; before %+v", after, err, before)
+	}
+	answers := func(conn net.Conn, send string) {
+		t.Helper()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		conn.Write([]byte(send))
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		var res Response
+		if err != nil || json.Unmarshal(line, &res) != nil || res.ID != 7 || res.Error != "" {
+			t.Errorf("%q, %v", line, err)
+		}
+	}
+	answers(half, "st\"}\n")
+	answers(silent, `{"id":7,"op":"list"}`+"\n")
+	for id, pid := range pids {
+		if in := sessionInfo(t, c, id); in.PID != pid || in.Exited {
+			t.Errorf("%+v, not process %d", in, pid)
+		}
+	}
+	if in := sessionInfo(t, c, full); in.Title != "the title" || !in.Alternate {
+		t.Errorf("%+v", in)
+	}
+	if in := sessionInfo(t, c, agent); in.Status == nil || in.Status.State != StateWorking || in.Status.App != "test" {
+		t.Errorf("the status is %+v", in.Status)
+	}
+	if in := sessionInfo(t, c, kept); !in.Exited || in.ExitCode != 3 {
+		t.Errorf("%+v", in)
+	}
+	untilShows(t, c, kept, "result")
+
+	// The shell has its variables, its scrollback and its window.
+	untilShows(t, c, shell, "line-1\n")
+	c.SendEnter(shell, []byte("echo still-$V"), false)
+	untilShows(t, c, shell, "still-kept")
+	stream.waitFor(t, 0, "still-kept")
+	// The full-screen program ends its sequence, and leaves its screen.
+	untilShows(t, c, full, "above")
+	c.SendEnter(full, []byte("it"), false)
+	untilShows(t, c, full, "red")
+	if cp, _ := c.Capture(full, 0, true); strings.Contains(cp.Text, "1mred") {
+		t.Errorf("the sequence broke: %q", cp.Text)
+	}
+	c.SendEnter(full, nil, false)
+	untilShows(t, c, full, "got it")
+	if cp, _ := c.Capture(full, 0, true); !strings.HasPrefix(cp.Text, "below\n") || cp.Alternate {
+		t.Errorf("the shell's screen: %q", cp.Text)
+	}
+	// Not a line is missing or broken.
+	os.WriteFile(filepath.Join(Dir(), "enough"), nil, 0o600)
+	untilShows(t, c, counter, "counted")
+	cp, _ := c.Capture(counter, 0, true)
+	lines := strings.Split(strings.TrimSpace(cp.Text), "\n")
+	lines = lines[:len(lines)-1]
+	var first int
+	fmt.Sscanf(lines[0], "n%d", &first)
+	for i, l := range lines {
+		if want := fmt.Sprintf("n%d", first+i); l != want {
+			t.Fatalf("line %d is %q, not %q", i, l, want)
+		}
+	}
+	if len(lines) < 1000 {
+		t.Errorf("only %d lines", len(lines))
+	}
+	// The processes are the server's children: it learns how they end.
+	c.SendEnter(agent, nil, false)
+	time.Sleep(1500 * time.Millisecond)
+	if in := sessionInfo(t, c, agent); !in.Exited || in.ExitCode != 7 {
+		t.Errorf("%+v", in)
+	}
+	for _, id := range brief {
+		if in := sessionInfo(t, c, id); !in.Exited || in.ExitCode != 5 {
+			t.Errorf("%+v", in)
+		}
+	}
+	// New sessions run, get no descriptor of the others, and find lex.
+	other := create(CreateOptions{})
+	c.SendEnter(other, []byte("ls -l /proc/$$/fd | grep -c -e ptmx -e memfd -e socket; lex list | grep -c PANE"), false)
+	untilShows(t, c, other, "\n0\n1\n")
+	// And back, as with the Lex of another computer.
+	if err := askUpgrade(t, one); err != nil {
+		t.Fatal(err)
+	}
+	c.SendEnter(shell, []byte("echo again-$V"), false)
+	stream.waitFor(t, 0, "again-kept")
+}
+
+// A server that does not run, or fails once it took over, leaves the one
+// before as it was.
+func TestUpgradeFails(t *testing.T) {
+	one, two := buildServers(t)
+	c := startServer(t, one)
+	in, err := c.Create(CreateOptions{Cols: 60, Rows: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SendEnter(in.ID, []byte("V=kept; echo here"), false)
+	untilShows(t, c, in.ID, "\nhere")
+	full, _ := c.Create(CreateOptions{Cols: 60, Rows: 10, Command: []string{"/bin/sh", "-c", `printf 'below\033[?1049h\033[Habove'; read x; printf '\033[?1049l'; exec sleep 600`}})
+	untilShows(t, c, full.ID, "above")
+
+	dir := t.TempDir()
+	script := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		os.WriteFile(path, []byte("#!/bin/sh\n"+text+"\n"), 0o755)
+		return path
+	}
+	data, _ := os.ReadFile(two)
+	bare := filepath.Join(dir, "lex-server") // without its library
+	os.WriteFile(bare, data, 0o755)
+	for _, tt := range []struct{ exe, want string }{
+		{filepath.Join(dir, "none"), "does not run"},
+		{"lex-server", "no server"},
+		{script("bad", "echo broken; exit 1"), "broken"},
+		{bare, "libghostty-vt"},
+		// Fails to start after a good trial, and takes over only to fail.
+		{script("late", `[ "$1" = try ] && rm "$0"; exit 0`), "no such file"},
+		{script("worse", `[ "$1" = try ] && exit 0; exec `+bare+` "$@"`), "libghostty-vt"},
+	} {
+		if err := askUpgrade(t, tt.exe); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, not %q", tt.exe, err, tt.want)
+		}
+		if h, err := c.Hello(); err != nil || h.App != "1.0.0" {
+			t.Fatalf("%s: %+v, %v", tt.exe, h, err)
+		}
+		if now := sessionInfo(t, c, in.ID); now.PID != in.PID || now.Exited {
+			t.Fatalf("%s: %+v", tt.exe, now)
+		}
+	}
+	c.SendEnter(in.ID, []byte("echo still-$V"), false)
+	untilShows(t, c, in.ID, "still-kept")
+	untilShows(t, c, full.ID, "above")
+	c.SendEnter(full.ID, nil, false)
+	untilShows(t, c, full.ID, "below")
+
+	// Not while a program leaves what is typed unread; then the server
+	// goes on, and takes the next.
+	c.SendEnter(in.ID, []byte("stty raw -echo; sleep 6; stty sane"), false)
+	time.Sleep(500 * time.Millisecond)
+	go c.Send(in.ID, []byte(strings.Repeat("x", 200000)), false)
+	time.Sleep(300 * time.Millisecond)
+	if err := askUpgrade(t, two); err == nil || !strings.Contains(err.Error(), "try again") {
+		t.Errorf("while something is typed: %v", err)
+	}
+	if err := c.Kill(in.ID); err != nil {
+		t.Error(err)
+	}
+	if err := askUpgrade(t, two); err != nil {
+		t.Error(err)
+	}
+	if h, err := c.Hello(); err != nil || h.App != "2.0.0" {
+		t.Errorf("%+v, %v", h, err)
+	}
+}
+
+func TestUnfinished(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                             "",
+		"text":                         "",
+		"a\x1b":                        "\x1b",
+		"a\x1b[":                       "\x1b[",
+		"a\x1b[1;3":                    "\x1b[1;3",
+		"a\x1b[1;31m":                  "",
+		"\x1b[1mb\x1b[?20":             "\x1b[?20",
+		"\x1b]2;title":                 "\x1b]2;title",
+		"\x1b]2;title\x07":             "",
+		"\x1b]2;title\x1b":             "\x1b]2;title\x1b",
+		"\x1b]2;title\x1b\\":           "",
+		"\x1b]2;title\x1b\\\x1b]8;;ht": "\x1b]8;;ht",
+		"\x1bP1$r\x07":                 "\x1bP1$r\x07",
+		"\x1bPq\x18x":                  "",
+		"\x1b(":                        "\x1b(",
+		"\x1b(B":                       "",
+		"\x1b\x1b[":                    "\x1b[",
+		"\x1b[3\x1b[4":                 "\x1b[4",
+		"é":                            "",
+		"a\xc3":                        "\xc3",
+		"\xf0\x9f\x98":                 "\xf0\x9f\x98",
+		"😀":                            "",
+		"\xc3a":                        "",
+		"\x80\x80\x80\x80":             "",
+	} {
+		if got := string(unfinished([]byte(in))); got != want {
+			t.Errorf("%q: %q, not %q", in, got, want)
+		}
+	}
+}

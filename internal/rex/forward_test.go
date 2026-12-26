@@ -24,7 +24,7 @@ func forwardClient(serve func(net.Conn)) *Client {
 }
 
 func TestDialPort(t *testing.T) {
-	c := forwardClient(func(conn net.Conn) { (&Server{}).handle(conn) })
+	c := forwardClient(func(conn net.Conn) { handleAlone(conn) })
 	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
