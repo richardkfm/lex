@@ -72,10 +72,11 @@ waits for it and reads its answer, while your computer is off.
    machine restarted, its panes come back as new shells, and each offers to
    go on with its agent's conversation: with a button, or by itself if you
    turn that on. *(Rex, herdr, cmux)*
-2. **Upgrade without ending sessions**, L: today you run *Quit and End All
-   Sessions* before an upgrade, which ends the agents' work. A new server
-   would take over the old one's terminals. herdr has this as an
-   experiment; try it on Linux servers first. *(herdr)*
+2. **Upgrade without ending sessions**: done, for remote machines. After
+   an update of Lex, a button puts the new session server in place of the
+   old one, under what runs there. On this computer an upgrade still ends
+   the sessions: Linux and macOS could follow, Windows can't this way.
+   *(herdr)*
 
 **Done when** a remote machine reboots and its agents go on after a click
 each, and an upgrade of Lex ends no session on a Linux machine.

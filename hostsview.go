@@ -108,6 +108,9 @@ func (a *App) hostCommands(match func(string) bool) []paletteItem {
 			add("Open Port "+port+" of "+name, func() { a.browsePort(name, f.port) })
 			add("Stop Forwarding Port "+port+" of "+name, func() { a.stopPort(hc, f) })
 		}
+		if hc.usable() && hc.oldServer && !hc.updating {
+			add("Update the Session Server on "+name, func() { a.updateServer(name) })
+		}
 		if hc.usable() && hc.skill != nil {
 			if hc.skill.Installed {
 				add("Remove the Agent Skill from "+name, func() { a.setSkill(name, false) })
@@ -361,6 +364,10 @@ func (a *App) remotePanel(name string) {
 		ui.Divider()
 		a.portsPanel(hc)
 		ui.Divider()
+		if hc.oldServer {
+			a.updateRow(hc)
+			ui.Divider()
+		}
 		if hc.skill != nil {
 			a.skillRow(hc)
 			ui.Divider()

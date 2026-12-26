@@ -110,7 +110,8 @@ computer. Nothing is submitted: you press Enter.
   Lex deletes them once they are a week old, as the next file arrives.
   Move what you want to keep.
 - A machine whose sessions started under an older Lex takes no files yet.
-  Lex says so; it works once you ended the sessions there.
+  Lex says so; it works once you [updated the server](#after-an-update-of-lex)
+  or ended the sessions there.
 
 ## Ports
 
@@ -139,8 +140,8 @@ move up by 8000, as 80 to 8080.
 
 Only this computer reaches a forwarded port, not others on your network, but
 every program and user on it can, as with `ssh -L`. A machine whose sessions
-started under an older Lex forwards nothing until you ended the sessions
-there.
+started under an older Lex forwards nothing until you
+[updated the server](#after-an-update-of-lex) or ended the sessions there.
 
 ## When the link drops
 
@@ -168,6 +169,32 @@ meanwhile, its panes come back as new shells, and offer to
 - **Quit** leaves them running, and the next launch reopens the remote
   tabs and reattaches. **Quit and End All Sessions** ends the sessions of
   the hosts Lex is connected to as well.
+
+## After an update of Lex
+
+The sessions on a machine go on as you update Lex, and so does the session
+server they run in, which is still the older Lex's. As you open a tab
+there, Lex offers to update it: **Update** puts the new server in its
+place, while shells and agents run on. The panes show their screens again
+after a moment, and a `lex wait` under way goes on. Until then, and after
+**Not Now**, all works as before the update of Lex. The host chip's popover
+and the palette have it too, and *Settings ▸ Machines ▸ Update servers on
+other machines* does it without asking.
+
+- The new server first tries, beside the old one, whether it runs on the
+  machine and can show the sessions. If it can't, the old one stays, and
+  Lex says why. The sessions would end only if the new one crashed as it
+  takes over.
+- Connections to forwarded ports are cut, and a key pressed in that moment
+  may be lost. While a file is being sent, or a program doesn't read what
+  was typed, Lex asks you to try again later.
+- When you use the machine from two computers, the one with the older Lex
+  leaves the newer server as it is.
+- Servers from before Lex could do this can't be updated: **End All
+  Sessions on host** once, and the next tab starts the new one.
+- **Quit and End All Sessions** also ends the sessions of machines Lex is
+  connected to. When you need it to upgrade Lex on this computer, choose
+  **Disconnect** in the host chip's popover first.
 
 ## On the other machine
 

@@ -14,7 +14,8 @@ writes as it starts (`lex.cmd` on Windows). Outside Lex's panes there is
 no `lex` command (on Linux, `/usr/bin/lex` stays flex's): run Lex's
 executable with the same arguments. The shell of every pane also knows
 its own ID as `LEX_SESSION`, the session server's directory as
-`LEX_DIR`, and Lex's executable as `LEX_BIN`. The commands talk to the
+`LEX_DIR`, and Lex's executable as `LEX_BIN` (on a remote machine, that
+script). The commands talk to the
 session server, so they work while the window is closed too, and a
 session server of an older Lex gives panes no `lex`: run **Quit and End
 All Sessions** once after upgrading.

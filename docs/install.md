@@ -20,6 +20,10 @@ Before you install a new version, run **Quit and End All Sessions** from the
 command palette (Ctrl+Shift+P). The session server keeps `Lex.exe` in use,
 and the installer can't replace it while the server runs.
 
+Sessions on remote machines can go on through the upgrade: choose
+**Disconnect** in their host chip's popover first
+([more](remote.md#after-an-update-of-lex)).
+
 ## Linux
 
 x86-64 with GTK 4.14 or later (Debian 13, Ubuntu 24.04, Fedora 40 and later)
@@ -80,3 +84,7 @@ Before you install a new version, run **Quit and End All Sessions** from
 the command palette (⇧⌘P): the session server runs from the app you
 replace. Lex keeps its settings and sessions in
 `~/Library/Application Support/Lex`.
+
+Sessions on remote machines can go on through the upgrade: choose
+**Disconnect** in their host chip's popover first
+([more](remote.md#after-an-update-of-lex)).

@@ -97,7 +97,7 @@ func Connect() (*Client, error) {
 // dialServer connects to the server's socket, starting a server in the
 // background when none runs.
 func dialServer() (net.Conn, error) {
-	conn, err := net.Dial("unix", SocketPath())
+	conn, err := localDial()
 	if err == nil {
 		return conn, nil
 	}
@@ -108,7 +108,7 @@ func dialServer() (net.Conn, error) {
 	deadline := spawned.Add(5 * time.Second)
 	for {
 		time.Sleep(30 * time.Millisecond)
-		conn, err = net.Dial("unix", SocketPath())
+		conn, err = localDial()
 		if err == nil {
 			return conn, nil
 		}
@@ -126,7 +126,7 @@ func dialServer() (net.Conn, error) {
 
 // Dial connects to the server that runs, starting none.
 func Dial() (*Client, error) {
-	conn, err := net.Dial("unix", SocketPath())
+	conn, err := localDial()
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,15 @@ func newClient(conn net.Conn) *Client {
 	return c
 }
 
-func localDial() (net.Conn, error) { return net.Dial("unix", SocketPath()) }
+// localDial connects to the server on this machine. net.Dial would do too,
+// and add Go's DNS resolver to lex-server, which looks up no names.
+func localDial() (net.Conn, error) {
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: SocketPath(), Net: "unix"})
+	if err != nil {
+		return nil, err // and not a nil *UnixConn
+	}
+	return conn, nil
+}
 
 // Executable returns the path of the running executable and when it was
 // modified last: the AppImage's, when one runs it.

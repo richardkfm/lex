@@ -90,6 +90,8 @@ func (a *App) settingsPanel() {
 			a.textSettings()
 		case "machines":
 			a.machineSettings()
+			a.toggleRow("Update servers on other machines", "Without asking first. Their sessions go on either way.",
+				func() bool { return prefs.UpdateServers }, func() { a.changeSettings(func(s *settings) { s.UpdateServers = !s.UpdateServers }) })
 		case "general":
 			a.toggleRow("Notifications", "When an agent needs you or a long command finishes, out of sight",
 				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })

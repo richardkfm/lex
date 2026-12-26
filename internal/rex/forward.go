@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // A port of the server's machine is reached over connections of their own:
@@ -53,8 +51,9 @@ func dialPort(port int) (net.Conn, error) {
 	if port < 1 || port > 65535 {
 		return nil, fmt.Errorf("no port %d", port)
 	}
-	for _, host := range []string{"127.0.0.1", "::1"} {
-		c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 5*time.Second)
+	// Not by name, for which net.Dial has a resolver (localDial).
+	for _, ip := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
+		c, err := net.DialTCP("tcp", nil, &net.TCPAddr{IP: ip, Port: port})
 		if err == nil {
 			return c, nil
 		}

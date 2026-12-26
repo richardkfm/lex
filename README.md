@@ -78,7 +78,9 @@ x86-64, and a disk image for Apple Silicon Macs:
   System Settings ▸ Privacy & Security ▸ *Open Anyway* lets it.
 
 Before upgrading, run **Quit and End All Sessions** from the command
-palette. More in [Install](docs/install.md).
+palette. Sessions on remote machines can go on: disconnect from those
+machines first ([more](docs/remote.md#after-an-update-of-lex)). More in
+[Install](docs/install.md).
 
 ## Shortcuts
 

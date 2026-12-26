@@ -75,6 +75,10 @@ type hostConn struct {
 	skill      *rex.SkillInfo
 	skillAsked bool
 	offerSkill bool
+	// oldServer tells that the host runs the session server of an older
+	// Lex, which this one's can replace, updating that it does, and
+	// offerUpdate that Lex asks for it (hostupdate.go).
+	oldServer, updating, offerUpdate, updateAsked bool
 	// forwards are the host's ports open here (forward.go). ports are
 	// those programs listen on there, as asked last, unless portsErr;
 	// watch counts the popovers that asked, and portField is theirs.
@@ -267,6 +271,8 @@ func (a *App) takeHello(hc *hostConn, hello rex.Hello, err error) {
 		hc.err = "Lex could not talk to the session server on " + hc.name + ": " + err.Error()
 	case hello.Version != rex.ProtocolVersion:
 		hc.err = "The session server on " + hc.name + " is of another version of Lex: end all sessions on " + hc.name + " to restart it."
+	default:
+		a.checkServer(hc)
 	}
 }
 
