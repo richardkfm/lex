@@ -138,6 +138,8 @@ func (a *App) agentSettings() {
 			codexGuide.switchTo(prefs.CodexAgents, func(msg string) { a.update(func() { a.codexErr = msg }) })
 		})
 	a.agentGuideError(&a.codexErr)
+	a.toggleRow("Resume agents after a restart", "Without asking first. When off, each pane has a button for it.",
+		func() bool { return prefs.ResumeAgents }, func() { a.changeSettings(func(s *settings) { s.ResumeAgents = !s.ResumeAgents }) })
 }
 
 // agentGuideError shows why Lex could not install or remove a guide for

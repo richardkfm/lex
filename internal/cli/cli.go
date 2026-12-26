@@ -30,7 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"text/tabwriter"
+	"unicode/utf8"
 
 	"lex/internal/rex"
 )
@@ -292,12 +292,10 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 		e.SetIndent("", "  ")
 		return e.Encode(panes)
 	}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "PANE\tTAB\tPROGRAM\tSTATE\tDIR"
+	rows := [][]string{{"PANE", "TAB", "PROGRAM", "STATE", "DIR"}}
 	if self != "" {
-		header = "PANE\tTAB\tWHERE\tPROGRAM\tSTATE\tDIR"
+		rows = [][]string{{"PANE", "TAB", "WHERE", "PROGRAM", "STATE", "DIR"}}
 	}
-	fmt.Fprintln(w, header)
 	for _, s := range sessions {
 		tab := "-"
 		if p, ok := pl.panes[s.ID]; ok {
@@ -306,17 +304,40 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 				tab += " " + name
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t", s.ID, tab)
+		row := []string{s.ID, tab}
 		if self != "" {
 			where := pl.where(self, s.ID)
 			if where == "" {
 				where = "-"
 			}
-			fmt.Fprintf(w, "%s\t", where)
+			row = append(row, where)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", programLabel(s), paneState(s), tildePath(s.Dir))
+		rows = append(rows, append(row, programLabel(s), paneState(s), tildePath(s.Dir)))
 	}
-	return w.Flush()
+	return writeTable(out, rows)
+}
+
+// writeTable writes rows with their columns lined up, two spaces apart.
+// text/tabwriter does the same, for 8 KB of lex-server.
+func writeTable(out io.Writer, rows [][]string) error {
+	widths := make([]int, len(rows[0]))
+	for _, row := range rows {
+		for i, cell := range row {
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
+	}
+	var text strings.Builder
+	for _, row := range rows {
+		for i, cell := range row {
+			text.WriteString(cell)
+			if i < len(row)-1 {
+				text.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell)+2))
+			}
+		}
+		text.WriteByte('\n')
+	}
+	_, err := io.WriteString(out, text.String())
+	return err
 }
 
 // paneState describes what a pane's program does, for list.

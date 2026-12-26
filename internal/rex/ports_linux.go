@@ -1,7 +1,6 @@
 package rex
 
 import (
-	"cmp"
 	"os"
 	"slices"
 	"strconv"
@@ -72,9 +71,15 @@ func listPorts() []PortInfo {
 	}
 	all := make([]PortInfo, 0, len(ports))
 	for _, p := range ports {
+		// In order, by hand: they are few, and the generic sorts are 12 KB
+		// of lex-server.
+		i := len(all)
 		all = append(all, p)
+		for ; i > 0 && all[i-1].Port > p.Port; i-- {
+			all[i] = all[i-1]
+		}
+		all[i] = p
 	}
-	slices.SortFunc(all, func(a, b PortInfo) int { return cmp.Compare(a.Port, b.Port) })
 	return all
 }
 

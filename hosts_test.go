@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -631,4 +632,89 @@ func TestDeclineSkill(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".codex", "AGENTS.md")); !os.IsNotExist(err) {
 		t.Error("something was written")
 	}
+}
+
+// A machine that restarts while the window shows its panes: they come back
+// as new shells where they were, and offer to go on with their agents.
+func TestHostReboots(t *testing.T) {
+	saved := prefs
+	t.Cleanup(func() { prefs = saved })
+	prefs = settings{FontSize: defaultFontSize}
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	work, runs := filepath.Join(home, "work"), filepath.Join(home, "runs")
+	os.MkdirAll(filepath.Join(home, "bin"), 0o755)
+	os.MkdirAll(work, 0o755)
+	os.WriteFile(filepath.Join(home, "bin", "opencode"), []byte("#!/bin/sh\necho \"run $*\" >>"+runs+"\nwhile :; do sleep 0.1; done\n"), 0o755)
+	os.WriteFile(filepath.Join(home, ".profile"), []byte("PATH=$HOME/bin:$PATH\nPS1='$ '\n"), 0o644)
+
+	a.newHostTab("test-host")
+	tab := a.tab()
+	p := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return !p.pending && paneShows(p, "$") })
+	a.split(false)
+	q := tab.Focus
+	waitFor(t, tt, "the other shell", func() bool { return !q.pending && paneShows(q, "$") })
+	p.stream.Write([]byte("cd " + work + " && opencode\n"))
+	waitFor(t, tt, "the agent", func() bool { return p.info.Agent == "opencode" })
+	// One the lex command opened, in which no agent runs, goes.
+	c := a.hosts["test-host"].client
+	if _, err := c.Create(rex.CreateOptions{Command: []string{"sleep", "600"}, Place: &rex.Place{Beside: q.SID}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "the opened pane", func() bool { return len(tab.panes()) == 3 })
+	time.Sleep(500 * time.Millisecond) // it attaches
+
+	reboot := func() {
+		t.Helper()
+		h, err := a.hosts["test-host"].client.Hello()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(h.PID, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was, other := p.SID, q.SID
+	reboot()
+	waitFor(t, tt, "the panes to come back", func() bool {
+		return !p.pending && !q.pending && p.SID != was && q.SID != other && paneShows(p, "$") && paneShows(q, "$")
+	})
+	waitFor(t, tt, "the opened pane to go", func() bool { return len(tab.panes()) == 2 })
+	if a.tab() != tab || p.closed || q.closed {
+		t.Fatal("the tab went")
+	}
+	waitFor(t, tt, "the offer", func() bool { return containsText(tt.Texts(), "OpenCode ran here before the restart") })
+	if !containsText(tt.Texts(), "opencode --continue") || p.info.Dir != work || q.info.Resume != nil {
+		t.Errorf("in %s; the other pane %+v; texts %q", p.info.Dir, q.info.Resume, tt.Texts())
+	}
+	clicker(t, tt)("Resume")
+	waitFor(t, tt, "the agent again", func() bool {
+		b, _ := os.ReadFile(runs)
+		return string(b) == "run \nrun --continue\n" && p.info.Agent == "opencode"
+	})
+	if containsText(tt.Texts(), "ran here before") {
+		t.Error("the offer stays")
+	}
+
+	// With the setting on, it goes on by itself.
+	prefs.ResumeAgents = true
+	reboot()
+	waitFor(t, tt, "the agent by itself", func() bool {
+		b, _ := os.ReadFile(runs)
+		return strings.Count(string(b), "--continue") == 2 && p.info.Agent == "opencode"
+	})
+
+	// Closing the pane forgets it.
+	a.closePane(p)
+	waitFor(t, tt, "the agent forgotten", func() bool {
+		var b []byte
+		filepath.WalkDir(home, func(path string, _ fs.DirEntry, _ error) error {
+			if filepath.Base(path) == "resume.json" {
+				b, _ = os.ReadFile(path)
+			}
+			return nil
+		})
+		return string(b) == "{}"
+	})
 }

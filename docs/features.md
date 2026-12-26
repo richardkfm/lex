@@ -169,6 +169,34 @@ Everything Lex does, in detail. The [README](../README.md) has the short list.
   ([more](addressable-panes.md#teaching-the-agents)), and `lex` alone prints
   the usage.
 
+## Agents after a reboot
+
+A reboot ends every program. Your panes come back as new shells in their
+directories, also in a window that stayed open while a remote machine
+restarted. Where Claude Code, Codex or OpenCode ran, the pane offers to go on
+with its conversation: **Resume** types the command it shows. With **Resume
+agents after a restart** in the General section of the settings, they go on
+by themselves. The same holds after **Quit and End All Sessions**.
+
+- **Claude Code**: the pane's own conversation, with the model and effort it
+  was started with.
+- **Codex**: the pane's own conversation. Over ssh Codex doesn't tell which
+  one that is, and Lex takes the last one in the directory.
+- **OpenCode**: the last conversation in the directory.
+
+Two panes never get the same conversation: the second is a plain shell.
+Claude Code and Codex come back asking for permission, also when they were
+started without that, such as with `--dangerously-skip-permissions`. Other
+options, such as `--mcp-config`, are not kept: Resume leaves them out, and
+you can start the agent yourself instead.
+
+Each machine's session server keeps what it needs for this, conversation IDs
+and directories, in `resume.json` beside its layout, which only you can read.
+Programs that speak the
+[Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume)
+(OSC 7577) tell Lex their conversation; Lex takes only these three agents'
+IDs from it, and never runs a command that a program sent.
+
 ## Shortcuts
 
 The [README](../README.md#shortcuts) lists them.

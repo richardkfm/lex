@@ -150,7 +150,8 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		dir = filepath.Join(home, rest)
 	}
 	argv, promptEnv := withPrompt(o.Prompt, o.Command, name, argv)
-	env := sessionEnv(id, append(promptEnv, o.Env...))
+	token := NewID() + NewID() + NewID()
+	env := append(sessionEnv(id, append(promptEnv, o.Env...)), "OSC7577_TOKEN="+token)
 	p, err := startPTY(path, argv, dir, env, cols, rows)
 	if err != nil {
 		return nil, err
@@ -162,6 +163,7 @@ func newSession(id string, o CreateOptions) (*session, error) {
 		cols:    cols, rows: rows, done: make(chan struct{}),
 		replies: make(chan struct{}, 8),
 	}
+	s.status.token = token
 	// What the emulator would answer programs is dropped: the windows'
 	// terminals answer them, but for the status protocol (status.go).
 	term, err := vt.New(cols, rows, scrollback, func() { s.bells.Add(1) })
@@ -239,7 +241,7 @@ func sessionEnv(id string, extra []string) []string {
 			continue
 		case k == "TERM", k == "COLORTERM", k == "TERM_PROGRAM", k == "TERM_PROGRAM_VERSION",
 			k == "TERM_SESSION_ID", k == "TMUX", k == "TMUX_PANE", k == "STY", k == "WINDOWID",
-			k == "COLUMNS", k == "LINES", k == "SHLVL", k == "OLDPWD", k == "PWD", k == "_",
+			k == "COLUMNS", k == "LINES", k == "SHLVL", k == "OLDPWD", k == "PWD", k == "_", k == "OSC7577_TOKEN",
 			strings.HasPrefix(k, "ITERM_"), strings.HasPrefix(k, "GHOSTTY_"), strings.HasPrefix(k, "KITTY_"),
 			strings.HasPrefix(k, "VSCODE_"), strings.HasPrefix(k, "WEZTERM_"), strings.HasPrefix(k, "ALACRITTY_"),
 			strings.HasPrefix(k, "LEX_"), strings.HasPrefix(k, "GOREX_"), strings.HasPrefix(k, "MYGO_"),
@@ -586,8 +588,10 @@ func (s *session) info() SessionInfo {
 	p := inspect(fg)
 	if p.name == "" {
 		// The first program of a pipeline ended: "git log | less".
-		p = inspect(groupMember(fg))
+		fg = groupMember(fg)
+		p = inspect(fg)
 	}
+	in.fg = fg
 	in.Program, in.Args, in.Dir = p.programName(), p.args, p.dir
 	if in.Program == "" {
 		in.Program = s.shell

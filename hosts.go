@@ -389,6 +389,7 @@ func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pa
 		hc := a.hosts[host]
 		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
 			p.SID, p.info, p.pending, p.home = sid, in, false, hc.hello.Host.Home
+			p.opened = in.Place != nil
 			a.attach(p, in.Cols, in.Rows)
 			a.changed()
 			return
@@ -397,7 +398,7 @@ func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pa
 			hc.gone = append(hc.gone, p)
 			return
 		}
-		p.restored = sid != ""
+		p.restored, p.resumes = sid != "", sid
 		a.createRemote(p, c, rex.NewID(), dir, cols, rows)
 	})
 	return p
@@ -422,7 +423,8 @@ func (a *App) createRemote(p *Pane, c *rex.Client, id, dir string, cols, rows in
 		cols, rows = 80, 24
 	}
 	go func() {
-		info, err := c.Create(rex.CreateOptions{ID: id, Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt()})
+		info, err := c.Create(rex.CreateOptions{ID: id, Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt(),
+			Resumes: p.resumes, ResumeNow: prefs.ResumeAgents})
 		a.update(func() {
 			hc := a.hosts[p.host]
 			if p.closed || hc == nil || hc.client != c {

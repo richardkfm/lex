@@ -101,6 +101,9 @@ type Pane struct {
 	// restored tells that the session was made anew for a pane of a
 	// saved layout whose session was gone.
 	restored bool
+	// resumes is the session, gone, in whose place its session is made
+	// (resume.go).
+	resumes  string
 	startDir string
 	// host is the machine the session runs on, as its tab's Host, and home
 	// its user's home there. pending marks a pane on a host whose session
@@ -256,10 +259,17 @@ func (a *App) newPane(host, dir string, cols, rows int) *Pane {
 	if host != "" {
 		return a.remotePane(host, dir, "", cols, rows, false)
 	}
+	return a.localPane(dir, "", cols, rows)
+}
+
+// localPane makes a pane with a new session in dir on this machine, in
+// place of the session resumes, if any, which is gone.
+func (a *App) localPane(dir, resumes string, cols, rows int) *Pane {
 	if cols <= 0 {
 		cols, rows = 80, 24
 	}
-	info, err := a.client.Create(rex.CreateOptions{Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt()})
+	info, err := a.client.Create(rex.CreateOptions{Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt(),
+		Resumes: resumes, ResumeNow: prefs.ResumeAgents})
 	if err != nil {
 		log.Printf("creating a session: %v", err)
 		a.err = err.Error()
@@ -336,6 +346,9 @@ func (a *App) attach(p *Pane, cols, rows int) {
 						a.err = lostServer
 						a.touch()
 					}
+					return
+				}
+				if p.stream.Restarted() && !p.closed && !a.quitting && a.renewPane(p) {
 					return
 				}
 				if !p.closed && !a.quitting {
@@ -847,8 +860,11 @@ type savedTab struct {
 }
 
 type savedNode struct {
-	SID      string     `json:"sid,omitempty"`
-	Opened   bool       `json:"opened,omitempty"`
+	SID    string `json:"sid,omitempty"`
+	Opened bool   `json:"opened,omitempty"`
+	// Agent tells that an agent runs there that can go on after a reboot:
+	// its pane stays then, though the lex command opened it.
+	Agent    bool       `json:"agent,omitempty"`
 	Anim     string     `json:"anim,omitempty"`
 	Dir      string     `json:"dir,omitempty"`
 	Cols     int        `json:"cols,omitempty"`
@@ -867,7 +883,7 @@ func (a *App) snapshot() savedLayout {
 			if p.anim != "" {
 				return &savedNode{Anim: p.anim}
 			}
-			s := &savedNode{SID: p.SID, Dir: p.info.Dir, Opened: p.opened}
+			s := &savedNode{SID: p.SID, Dir: p.info.Dir, Opened: p.opened, Agent: p.info.Agent != ""}
 			if s.Dir == "" {
 				s.Dir = p.startDir
 			}
@@ -937,7 +953,7 @@ func (a *App) restore() bool {
 		if s.A == nil || s.B == nil {
 			at := leaf
 			leaf++
-			if _, ok := live[s.SID]; s.Opened && t.Host == "" && !ok {
+			if _, ok := live[s.SID]; s.Opened && !s.Agent && t.Host == "" && !ok {
 				return nil
 			}
 			var p *Pane
@@ -946,7 +962,7 @@ func (a *App) restore() bool {
 			} else if t.Host != "" {
 				// The host attaches it once connected, or makes its
 				// session anew.
-				p = a.remotePane(t.Host, s.Dir, s.SID, s.Cols, s.Rows, s.Opened)
+				p = a.remotePane(t.Host, s.Dir, s.SID, s.Cols, s.Rows, s.Opened && !s.Agent)
 			} else if in, ok := live[s.SID]; ok && !used[s.SID] {
 				used[s.SID] = true
 				p = &Pane{ID: a.id(), SID: s.SID, info: in, startDir: s.Dir, opened: s.Opened}
@@ -956,7 +972,7 @@ func (a *App) restore() bool {
 				if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 					dir, _ = os.UserHomeDir()
 				}
-				p = a.newPane("", dir, s.Cols, s.Rows)
+				p = a.localPane(dir, s.SID, s.Cols, s.Rows)
 				p.restored = true
 			}
 			p.Tab, p.Node = t, n
@@ -1096,7 +1112,7 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 					a.notify(note{title: programOf(was.Program).Name + " finished", body: "in " + p.place(), pane: p})
 				}
 			}
-			if was.Dir != in.Dir {
+			if was.Dir != in.Dir || was.Agent != in.Agent {
 				a.changed()
 			}
 			if a.newsOf(p, in.Status) {

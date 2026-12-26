@@ -105,6 +105,9 @@ type settings struct {
 	// CodexAgents teaches Codex the same, in a part of Codex's AGENTS.md
 	// that Lex marks as its own (agentcodex.go).
 	CodexAgents bool `json:"codexAgents,omitempty"`
+	// ResumeAgents goes on with the agents of panes whose machine
+	// restarted by itself, where Lex else offers it (resume.go).
+	ResumeAgents bool `json:"resumeAgents,omitempty"`
 }
 
 const (
