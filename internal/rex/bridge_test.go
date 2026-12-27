@@ -4,11 +4,13 @@ package rex
 
 import (
 	"bytes"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,6 +191,70 @@ func TestBridgeReconnect(t *testing.T) {
 	case <-out.done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the stream of a session that ended went on")
+	}
+}
+
+// dropConn is a connection whose link drops before the server answers.
+type dropConn struct{ net.Conn }
+
+func (c dropConn) Read([]byte) (int, error) {
+	c.Close()
+	return 0, io.ErrUnexpectedEOF
+}
+
+// A link that drops while a stream attaches first does not end the stream:
+// it attaches once it can. One of a session that is gone ends.
+func TestFirstAttachDrops(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	t.Setenv("LEX_DIR", dir)
+	go Serve()
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "server.sock")); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var drops atomic.Int32
+	c, err := ConnectWith(Options{Reconnect: true, Dial: func() (net.Conn, error) {
+		conn, err := localDial()
+		if err == nil && drops.Add(-1) >= 0 {
+			return dropConn{conn}, nil
+		}
+		return conn, err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		c.Shutdown()
+		c.Close()
+	}()
+	info, err := c.Create(CreateOptions{Command: []string{"/bin/sh"}, Dir: "/tmp", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drops.Store(2)
+	s := c.Stream(info.ID, 80, 24)
+	s.Resize(80, 24)
+	out := readAll(s)
+	out.waitFor(t, 0, resetTerminal)
+	mark := out.len()
+	s.Write([]byte("echo he''llo\n"))
+	out.waitFor(t, mark, "hello")
+
+	gone := c.Stream(NewID(), 80, 24)
+	gone.Resize(80, 24)
+	select {
+	case <-readAll(gone).done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream of a session that is gone went on")
+	}
+	if gone.Lost() || gone.Restarted() {
+		t.Error("the stream of a session that is gone says that the server is")
 	}
 }
 

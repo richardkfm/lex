@@ -358,6 +358,43 @@ func TestRemoteHungLink(t *testing.T) {
 	})
 }
 
+// A link that drops while a pane attaches to a session that runs already, as
+// one restored does: the session goes on, and the pane shows it once the link
+// is back.
+func TestRemoteDropAsAttaching(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	home := os.Getenv("FAKE_HOME")
+	first := a.newTab("test-host", "").Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(first, testShell.prompt) })
+	hc := a.hosts["test-host"]
+	in, err := hc.client.Create(rex.CreateOptions{Command: []string{testShell.path}, Dir: "/tmp", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc.live[in.ID] = in
+
+	bridge := bridgeOf(t, home)
+	bridge.Signal(syscall.SIGSTOP)
+	var p *Pane
+	a.splitWith(false, func(cols, rows int) *Pane {
+		p = a.remotePane("test-host", "", in.ID, cols, rows, false)
+		return p
+	})
+	if p.SID != in.ID {
+		t.Fatalf("the pane has session %q, not %s", p.SID, in.ID)
+	}
+	time.Sleep(600 * time.Millisecond) // its attach is on its way
+	tt.Frame()
+	bridge.Kill()
+	waitFor(t, tt, "the pane to show its session, or close", func() bool { return p.closed || paneShows(p, testShell.prompt) })
+	if p.closed {
+		t.Error("the pane closed")
+	}
+	if !slices.Contains(liveOn(a, "test-host"), in.ID) {
+		t.Error("its session ended")
+	}
+}
+
 // A link that drops as Lex opens, before the host's server said which
 // sessions it has: the restored pane gets its own back, not a new one.
 func TestRemoteRestoreFlaky(t *testing.T) {
