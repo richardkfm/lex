@@ -122,7 +122,8 @@ same link:
 - **From a link**: Ctrl+click (⌘+click on macOS) the address a program
   printed in a remote pane, as `http://localhost:5173/`. Lex forwards the
   port and opens the page in your browser. It takes `localhost`,
-  `127.0.0.1`, `0.0.0.0` and `[::1]`; other links open as they are.
+  `127.0.0.1`, `0.0.0.0` and `[::1]`; other web and mail links open as
+  they are.
 - **From the host chip**: its popover lists the ports programs listen on
   there. **Open** forwards one and opens your browser, **Forward** only
   forwards it, as for a database, and **Stop** ends that. For a port that

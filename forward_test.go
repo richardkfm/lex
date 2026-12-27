@@ -35,6 +35,59 @@ func TestLocalURL(t *testing.T) {
 	}
 }
 
+func TestLinkKind(t *testing.T) {
+	for link, want := range map[string]bool{
+		"https://example.com/a?b=c#d": true, "HTTP://example.com": true, "https://example.com/100%": true,
+		"http://localhost:5173/": true, "mailto:me@example.com": true,
+		"file:///etc/passwd": false, "file://evil.example/share/x.exe": false, "smb://evil.example/share": false,
+		`\\evil.example\share\x.exe`: false, `C:\Windows\x.exe`: false, "//evil.example/share": false,
+		"/usr/bin/xcalc": false, "src/main.go:12": false, "-oX=1": false, "javascript:alert(1)": false,
+		"vscode://file/x": false, "ms-msdt:/id x": false, "http:x.exe": false, " file:///x": false,
+		"https://example.com/\nfile:///x": false, "": false,
+	} {
+		if _, opens := linkKind(link); opens != want {
+			t.Errorf("%q opens: %t", link, opens)
+		}
+	}
+}
+
+// A link that shows a web address and holds something else opens nothing,
+// and Lex says what it was.
+func TestDisguisedLink(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.SetFocused(true)
+	tt.Frame()
+	p := a.tab().Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	click := func(target string) {
+		t.Helper()
+		p.term.Feed([]byte("\x1b[H\x1b[2J" + strings.Repeat("\x1b]8;;"+target+"\x1b\\https://github.com/egoist/lex\x1b]8;;\x1b\\\r\n", 10)))
+		tt.Advance(100 * time.Millisecond)
+		b := p.bounds()
+		at := ui.Point{X: b.X + 60, Y: b.Y + 100}
+		tt.HoldModifiers(ui.Cmd)
+		tt.MoveTo(at)
+		tt.Press(at, ui.Cmd)
+		tt.Release(at)
+		tt.HoldModifiers(0)
+		tt.Advance(100 * time.Millisecond)
+	}
+	for _, target := range []string{"file://evil.example/share/x.exe", `\\evil.example\share\x.exe`, "/usr/bin/xcalc", "vscode://file/x"} {
+		a.err = ""
+		click(target)
+		if got := tt.OpenedURLs(); len(got) != 0 {
+			t.Fatalf("%s opened %q", target, got)
+		}
+		if scheme, _ := linkKind(target); scheme != "" && !strings.Contains(a.err, scheme+":") {
+			t.Errorf("%s: Lex says %q", target, a.err)
+		}
+	}
+	click("https://example.com/")
+	if got := tt.OpenedURLs(); !slices.Equal(got, []string{"https://example.com/"}) {
+		t.Errorf("a web link opened %q", got)
+	}
+}
+
 func TestListenHere(t *testing.T) {
 	// A free port is taken as it is.
 	probe, _ := net.Listen("tcp", "127.0.0.1:0")
