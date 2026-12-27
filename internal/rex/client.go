@@ -101,6 +101,9 @@ func dialServer() (net.Conn, error) {
 	if err == nil {
 		return conn, nil
 	}
+	if errors.Is(err, errForeign) {
+		return nil, err // which no server started here gets past
+	}
 	if err := Spawn(); err != nil {
 		return nil, fmt.Errorf("rex: starting the server: %w", err)
 	}
@@ -146,9 +149,16 @@ func newClient(conn net.Conn) *Client {
 // localDial connects to the server on this machine. net.Dial would do too,
 // and add Go's DNS resolver to lex-server, which looks up no names.
 func localDial() (net.Conn, error) {
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: SocketPath(), Net: "unix"})
+	sock, shared := socketPath()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		return nil, err // and not a nil *UnixConn
+	}
+	if shared {
+		if err := checkPeer(conn, os.Geteuid()); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("%s: %w", sock, err)
+		}
 	}
 	return conn, nil
 }
