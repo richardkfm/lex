@@ -79,6 +79,9 @@ type hostConn struct {
 	// Lex, which this one's can replace, updating that it does, and
 	// offerUpdate that Lex asks for it (hostupdate.go).
 	oldServer, updating, offerUpdate, updateAsked bool
+	// ending tells that the user ended all sessions of the host, and with
+	// them an update under way.
+	ending bool
 	// forwards are the host's ports open here (forward.go). ports are
 	// those programs listen on there, as asked last, unless portsErr;
 	// watch counts the popovers that asked, and portField is theirs.
@@ -625,7 +628,7 @@ func (a *App) endHost(name string) {
 		return
 	}
 	c := hc.client
-	hc.kills = nil
+	hc.kills, hc.ending = nil, true
 	hc.busy++
 	// When the link is lost before the server answers, the sessions it had
 	// end one by one once it is back, and not one made meanwhile.

@@ -197,10 +197,16 @@ func (s *session) run() {
 	go func() {
 		if !s.waited {
 			code := s.p.wait()
+			// How the program ended can be asked once: not as another
+			// server takes over (upgrade_linux.go), which would then not
+			// learn it.
+			s.p.awaitEnd()
+			gate.RLock()
 			s.mu.Lock()
 			s.waited, s.code = true, code
 			s.mu.Unlock()
 		}
+			gate.RUnlock()
 		// What it printed last is still to read; then hang up whatever
 		// else holds the terminal, as terminal apps do.
 		select {
@@ -208,6 +214,9 @@ func (s *session) run() {
 		case <-time.After(150 * time.Millisecond):
 		}
 		// Closed also when reading ended by itself, so that a session
+		// Whole before an upgrade, or not begun.
+		gate.RLock()
+		defer gate.RUnlock()
 		// whose shell ended keeps no descriptor.
 		s.p.close()
 		<-s.read

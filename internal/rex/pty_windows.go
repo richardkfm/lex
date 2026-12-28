@@ -139,6 +139,10 @@ func (p *pty) resize(cols, rows int) error {
 
 func (p *pty) pid() int { return p.processID }
 
+// awaitEnd would return once the process ended, for an upgrade, which only
+// Linux has.
+func (p *pty) awaitEnd() {}
+
 // wait waits for the process and returns its exit code.
 func (p *pty) wait() int {
 	if _, err := windows.WaitForSingleObject(p.process, windows.INFINITE); err != nil {

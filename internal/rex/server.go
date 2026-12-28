@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,6 +40,9 @@ type Server struct {
 	idleFrom time.Time
 	quit     chan struct{}
 	quitOnce sync.Once
+	// ending is set as the server says that it will end: none takes its
+	// place then.
+	ending atomic.Bool
 	// conns are the connections that send requests, and parked is told
 	// that the server accepts no more, both for an upgrade (upgrade.go).
 	conns     map[*lineConn]struct{}
@@ -534,6 +538,7 @@ func (s *Server) do(req Request) (any, error) {
 	case "authorize":
 		return nil, authorize(string(req.Data))
 	case "shutdown":
+		s.ending.Store(true) // under the gate, which an upgrade takes
 		go func() {
 			time.Sleep(50 * time.Millisecond)
 			s.shutdown()

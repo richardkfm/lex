@@ -36,3 +36,10 @@ func openMaster() (*os.File, string, error) {
 	}
 	return master, fmt.Sprintf("/dev/pts/%d", n), nil
 }
+
+// awaitEnd returns once the process ended, and leaves it for wait to ask
+// how.
+func (p *pty) awaitEnd() {
+	for unix.Waitid(unix.P_PID, p.pid(), nil, unix.WEXITED|unix.WNOWAIT, nil) == unix.EINTR {
+	}
+}
