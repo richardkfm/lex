@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -337,9 +338,43 @@ func localURL(link string) (u *url.URL, port int, ok bool) {
 	return u, port, err == nil && port > 0 && port <= 65535
 }
 
-// openLink opens a link of a remote pane that names a port of its
-// machine: the port here first, then the link to it. It leaves others.
+// linkKind tells what a link printed in a pane is: its scheme, "" for a path
+// or anything else without one, and whether it may open: the web's and mail
+// addresses do. The system would also open the rest, and run programs: files,
+// those of a share (\\host\share, file://host), other apps' own links.
+func linkKind(link string) (scheme string, opens bool) {
+	scheme, rest, ok := strings.Cut(link, ":")
+	scheme = strings.ToLower(scheme)
+	// One letter is a drive of Windows.
+	if !ok || len(scheme) < 2 || strings.Trim(scheme, "abcdefghijklmnopqrstuvwxyz0123456789+-.") != "" {
+		return "", false
+	}
+	if strings.ContainsFunc(link, unicode.IsControl) {
+		return scheme, false
+	}
+	switch scheme {
+	case "http", "https":
+		return scheme, strings.HasPrefix(rest, "//")
+	case "mailto":
+		return scheme, true
+	}
+	return scheme, false
+}
+
+// openLink takes a link clicked in a pane, unless the system may open it. Of
+// a remote pane, one that names a port of its machine opens through a port
+// here.
 func (a *App) openLink(p *Pane, link string) bool {
+	if scheme, opens := linkKind(link); !opens {
+		if scheme != "" {
+			a.err = "Lex opens web and mail links only, and this is a “" + shorten(scheme, 20) + ":” link."
+			a.touch()
+		}
+		return true
+	}
+	if p.host == "" {
+		return false
+	}
 	u, port, ok := localURL(link)
 	if !ok {
 		return false

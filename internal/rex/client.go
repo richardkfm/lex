@@ -101,6 +101,9 @@ func dialServer() (net.Conn, error) {
 	if err == nil {
 		return conn, nil
 	}
+	if errors.Is(err, errForeign) {
+		return nil, err // which no server started here gets past
+	}
 	if err := Spawn(); err != nil {
 		return nil, fmt.Errorf("rex: starting the server: %w", err)
 	}
@@ -146,9 +149,16 @@ func newClient(conn net.Conn) *Client {
 // localDial connects to the server on this machine. net.Dial would do too,
 // and add Go's DNS resolver to lex-server, which looks up no names.
 func localDial() (net.Conn, error) {
-	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: SocketPath(), Net: "unix"})
+	sock, shared := socketPath()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		return nil, err // and not a nil *UnixConn
+	}
+	if shared {
+		if err := checkPeer(conn, os.Geteuid()); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("%s: %w", sock, err)
+		}
 	}
 	return conn, nil
 }
@@ -515,8 +525,9 @@ type Stream struct {
 	conn     net.Conn
 	err      error
 	closed   bool
-	// attached tells that the stream attached once; replay is what Read
-	// returns before what the session prints, after it attached again.
+	// attached tells that the stream attached once, or tried to; replay is
+	// what Read returns before what the session prints, after it attached
+	// again.
 	attached bool
 	replay   []byte
 	// lost tells that the stream ended with the connection to the server
@@ -569,7 +580,10 @@ func (s *Stream) dialAttach(cols, rows int) (net.Conn, error) {
 	return conn, nil
 }
 
-// attach attaches to the session at the terminal's size, once.
+// attach attaches to the session at the terminal's size, once. When that
+// fails, as the link drops meanwhile, the stream goes on as one that lost
+// its connection: the session most likely lives, and its stream must not end
+// as if it had ended.
 func (s *Stream) attach() {
 	s.mu.Lock()
 	attached := s.attached
@@ -595,18 +609,25 @@ func (s *Stream) attach() {
 		}
 		return
 	}
+	s.attached = true
 	if err != nil {
-		s.err = err
-	} else {
-		s.conn, s.sentCols, s.sentRows, s.attached = conn, cols, rows, true
+		go func() { // the caller may be the main thread
+			if !s.again() {
+				s.mu.Lock()
+				s.err = err
+				s.cond.Broadcast()
+				s.mu.Unlock()
+			}
+		}()
+		return
 	}
+	s.conn, s.sentCols, s.sentRows = conn, cols, rows
 	s.cond.Broadcast()
 }
 
-// reattach attaches the stream again after its connection old failed:
-// once the client is connected, while the session lives. It reports
-// whether it did. Only the reading goroutine calls it, once the stream
-// attached: attach does nothing then.
+// reattach attaches the stream again after its connection old failed. Only
+// the reading goroutine calls it, which had old from the stream: neither
+// attach nor its goroutine does anything then.
 func (s *Stream) reattach(old net.Conn) bool {
 	old.Close()
 	s.mu.Lock()
@@ -614,6 +635,12 @@ func (s *Stream) reattach(old net.Conn) bool {
 		s.conn = nil
 	}
 	s.mu.Unlock()
+	return s.again()
+}
+
+// again attaches the stream, which has no connection: once the client is
+// connected, while the session lives. It reports whether it did.
+func (s *Stream) again() bool {
 	for {
 		s.mu.Lock()
 		closed := s.closed

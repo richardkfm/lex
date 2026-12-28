@@ -92,7 +92,8 @@ func newServer(ln net.Listener, lock *os.File, started time.Time) *Server {
 
 // serve serves until the server is shut down.
 func (s *Server) serve() error {
-	ln, sock := s.ln, SocketPath()
+	ln := s.ln
+	sock, shared := socketPath()
 	if b, err := os.ReadFile(filepath.Join(Dir(), "layout.json")); err == nil && json.Valid(b) {
 		s.layout = b
 	}
@@ -143,6 +144,13 @@ func (s *Server) serve() error {
 			log.Printf("rex: accepting a connection: %v", err)
 			time.Sleep(100 * time.Millisecond)
 			continue
+		}
+		if c, ok := conn.(*net.UnixConn); shared && ok {
+			if err := checkPeer(c, os.Geteuid()); err != nil {
+				log.Printf("rex: refusing a connection: %v", err)
+				conn.Close()
+				continue
+			}
 		}
 		go s.handle(s.lines(conn, nil))
 	}

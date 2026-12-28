@@ -9,8 +9,10 @@ package rex
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -228,9 +230,18 @@ func Dir() string {
 // SocketPath returns the path of the server's socket: in Dir, unless that
 // is too long a path for a socket, then in the temporary directory.
 func SocketPath() string {
+	sock, _ := socketPath()
+	return sock
+}
+
+// socketPath is SocketPath, and tells whether the socket is in the temporary
+// directory. Others may write there too, and make a socket at the path, which
+// they can work out, before the server does: both ends then check whose
+// program the other is (checkPeer).
+func socketPath() (sock string, shared bool) {
 	p := filepath.Join(Dir(), "server.sock")
 	if len(p) < 100 {
-		return p
+		return p, false
 	}
 	h := fnv.New32a()
 	h.Write([]byte(p))
@@ -238,5 +249,21 @@ func SocketPath() string {
 	if uid := os.Getuid(); uid >= 0 { // Windows has none, and a temporary directory per user
 		name = fmt.Sprintf("lex-%d-%x.sock", uid, h.Sum32())
 	}
-	return filepath.Join(os.TempDir(), name)
+	return filepath.Join(os.TempDir(), name), true
+}
+
+// errForeign is the error of a connection to another user's program.
+var errForeign = errors.New("rex: another user's program is at the other end")
+
+// checkPeer tells whether the program at the other end of conn, a connection
+// to a shared socket, runs as the user uid.
+func checkPeer(conn *net.UnixConn, uid int) error {
+	peer, err := peerUID(conn)
+	if err != nil {
+		return fmt.Errorf("rex: whose program is at the other end: %w", err)
+	}
+	if peer != uid {
+		return errForeign
+	}
+	return nil
 }
