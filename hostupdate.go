@@ -68,7 +68,7 @@ func (a *App) updateServer(name string) {
 	if hc == nil || hc.link == nil || hc.client == nil || hc.updating {
 		return
 	}
-	hc.offerUpdate, hc.updating = false, true
+	hc.offerUpdate, hc.updating, hc.ending = false, true, false
 	link, c := hc.link, hc.client
 	hc.busy++
 	go func() {
@@ -77,7 +77,7 @@ func (a *App) updateServer(name string) {
 		a.update(func() {
 			hc.busy--
 			hc.updating = false
-			if err != nil {
+			if err != nil && !hc.ending {
 				a.err = "Lex could not update the session server on " + name + ": " + err.Error()
 			}
 			if herr == nil {

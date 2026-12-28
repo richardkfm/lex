@@ -460,19 +460,30 @@ func (c *Client) SetLayout(l json.RawMessage) error {
 // Send types data into the pane ref, a session's ID or the start of one;
 // as a paste when paste is set.
 func (c *Client) Send(ref string, data []byte, paste bool) error {
-	return c.call(Request{Op: "send", SID: ref, Data: data, Paste: paste}, nil)
+	return c.SendWith(ref, data, SendOptions{Paste: paste})
 }
 
 // SendEnter types data into the pane ref as Send does, then presses Enter
 // as a key of its own, with nothing another command sends in between.
 func (c *Client) SendEnter(ref string, data []byte, paste bool) error {
-	err := c.call(Request{Op: "sendEnter", SID: ref, Data: data, Paste: paste}, nil)
-	if err == nil || !strings.Contains(err.Error(), "unknown op") {
+	return c.SendWith(ref, data, SendOptions{Paste: paste, Enter: true})
+}
+
+// SendWith types data into the pane ref as o says. When its program waits
+// for the user, it types nothing without o.Answer (WaitsForUser), but for
+// Esc and Ctrl+C.
+func (c *Client) SendWith(ref string, data []byte, o SendOptions) error {
+	req := Request{Op: "send", SID: ref, Data: data, Paste: o.Paste, Keys: o.Keys, Answer: o.Answer}
+	if o.Enter {
+		req.Op = "sendEnter"
+	}
+	err := c.call(req, nil)
+	if err == nil || !o.Enter || !strings.Contains(err.Error(), "unknown op") {
 		return err
 	}
 	// The server of an older Lex, which outlived it: in two requests.
 	if len(data) > 0 {
-		if err := c.Send(ref, data, paste); err != nil {
+		if err := c.Send(ref, data, o.Paste); err != nil {
 			return err
 		}
 		time.Sleep(EnterDelay)
@@ -482,7 +493,7 @@ func (c *Client) SendEnter(ref string, data []byte, paste bool) error {
 
 // SendKeys presses keys, as KeyBytes gives them, in the pane ref.
 func (c *Client) SendKeys(ref string, keys []byte) error {
-	return c.call(Request{Op: "send", SID: ref, Data: keys, Keys: true}, nil)
+	return c.SendWith(ref, keys, SendOptions{Keys: true})
 }
 
 // Capture returns the text the pane ref shows: its last lines, as many as

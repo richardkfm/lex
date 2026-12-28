@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -196,10 +197,16 @@ func (s *session) run() {
 	}()
 	go func() {
 		if !s.waited {
+			// How the program ended can be asked once: not as another
+			// server takes over (upgrade_linux.go), which would then not
+			// learn it.
+			s.p.awaitEnd()
+			gate.RLock()
 			code := s.p.wait()
 			s.mu.Lock()
 			s.waited, s.code = true, code
 			s.mu.Unlock()
+			gate.RUnlock()
 		}
 		// What it printed last is still to read; then hang up whatever
 		// else holds the terminal, as terminal apps do.
@@ -207,6 +214,9 @@ func (s *session) run() {
 		case <-s.read:
 		case <-time.After(150 * time.Millisecond):
 		}
+		// Whole before an upgrade, or not begun.
+		gate.RLock()
+		defer gate.RUnlock()
 		// Closed also when reading ended by itself, so that a session
 		// whose shell ended keeps no descriptor.
 		s.p.close()
@@ -484,35 +494,98 @@ func (s *session) resyncScreen() {
 	}
 }
 
-// send types data into the session, as a paste when paste is set: in
-// brackets, when the program asked for them, with what would end the
-// paste early taken out; as keys when keys is set: the cursor keys as
-// the program asked for them. With enter, Enter follows as a key of its
-// own.
-func (s *session) send(data []byte, paste, keys, enter bool) error {
+// SendOptions are how a send types into a pane.
+type SendOptions struct {
+	Paste  bool // as a paste, which the program may ask to have in brackets
+	Keys   bool // as keys: the cursor keys as the program asked for them
+	Enter  bool // then presses Enter, as a key of its own
+	Answer bool // also into a program that waits for the user's answer
+}
+
+// waitsForUser starts the error of a send into a pane whose program waits
+// for the user.
+const waitsForUser = "it waits for the user"
+
+// WaitsForUser tells whether a send failed as the pane's program waits for
+// the user, and SendOptions.Answer was not set.
+func WaitsForUser(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), waitsForUser)
+}
+
+// waiting is the error of typing into a program that waits for the user, or
+// nil: a text meant as its next task, or its Enter, would answer it, and may
+// allow what it asks for.
+func (s *session) waiting() error {
+	in := s.info()
+	st := in.Status
+	if in.Exited || st == nil || st.State != StateBlocked || in.Idle && isShell(in.Program, s.shell) {
+		return nil
+	}
+	msg := waitsForUser
+	if st.Kind != "" {
+		msg += " (" + st.Kind + ")"
+	}
+	if st.Message != "" {
+		msg += ": " + strconv.Quote(st.Message)
+	}
+	return errors.New(msg)
+}
+
+// stops tells whether keys only stop or decline: Esc and Ctrl+C, which
+// allow nothing.
+func stops(data []byte) bool {
+	return len(data) > 0 && len(bytes.Trim(data, "\x1b\x03")) == 0
+}
+
+// answerTakes is how long after the last input a program that waited for the
+// user may still seem to.
+const answerTakes = time.Second
+
+// send types data into the session as o says; of a paste in brackets, what
+// would end it early is taken out.
+func (s *session) send(data []byte, o SendOptions) error {
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
+	if !o.Answer && (o.Enter || !stops(data)) {
+		// A program just answered or stopped takes a moment to say so.
+		for {
+			err := s.waiting()
+			if err == nil {
+				break
+			}
+			s.mu.Lock()
+			typed := s.lastInput
+			s.mu.Unlock()
+			if time.Since(typed) > answerTakes {
+				return err
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	s.mu.Lock()
 	exited, modes := s.exited, s.modes
 	s.mu.Unlock()
 	if exited {
 		return errExited
 	}
-	if paste && modes.paste {
+	if o.Paste && modes.paste {
 		data = append(append([]byte(pasteStart), stripPasteEnd(data)...), pasteEnd...)
 	}
-	if keys && modes.appCursor {
+	if o.Keys && modes.appCursor {
 		data = applicationKeys(data)
 	}
 	if len(data) > 0 {
 		if err := s.input(data); err != nil {
 			return sendError(err)
 		}
-		if enter {
+		if o.Enter {
 			time.Sleep(EnterDelay)
+			if err := s.waiting(); err != nil && !o.Answer {
+				return fmt.Errorf("%w. It began to as the text was typed, so Enter was not pressed", err)
+			}
 		}
 	}
-	if enter {
+	if o.Enter {
 		if err := s.input([]byte("\r")); err != nil {
 			return sendError(err)
 		}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -382,4 +383,99 @@ func TestUnfinished(t *testing.T) {
 			t.Errorf("%q: %q, not %q", in, got, want)
 		}
 	}
+}
+
+// Programs that end while servers take over from each other: how they ended
+// is known. The scrollback makes the handover take its time.
+func TestUpgradeExitCodes(t *testing.T) {
+	one, two := buildServers(t)
+	c := startServer(t, one)
+	create := func(script string) string {
+		t.Helper()
+		in, err := c.Create(CreateOptions{Command: []string{"/bin/sh", "-c", script}, Cols: 100, Rows: 30, Place: &Place{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	for range 6 {
+		id := create("seq 1 60000; echo filled; exec sleep 600")
+		defer untilShows(t, c, id, "filled")
+	}
+	time.Sleep(time.Second)
+	var brief []string
+	for i := range 60 {
+		brief = append(brief, create(fmt.Sprintf("sleep %d.%02d; exit 5", 1+i/20, i%20*5)))
+	}
+	for i := range 40 {
+		exe := two
+		if i%2 == 1 {
+			exe = one
+		}
+		if err := askUpgrade(t, exe); err != nil {
+			t.Error(err)
+		}
+		if i%5 == 4 && !slices.ContainsFunc(brief, func(id string) bool { return !sessionInfo(t, c, id).Exited }) {
+			break
+		}
+	}
+	for _, id := range brief {
+		if in := waitExited(t, c, id); in.ExitCode != 5 {
+			t.Errorf("pane %s: exited %t with %d", id, in.Exited, in.ExitCode)
+		}
+	}
+}
+
+func waitExited(t *testing.T, c *Client, sid string) (in SessionInfo) {
+	t.Helper()
+	for range 200 {
+		if in = sessionInfo(t, c, sid); in.Exited {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return in
+}
+
+// All sessions ended while another server is to take over: they end, or
+// the server says that it did not.
+func TestShutdownWhileUpgrading(t *testing.T) {
+	one, two := buildServers(t)
+	for i := range 12 {
+		c := startServer(t, one)
+		for range 3 {
+			if _, err := c.Create(CreateOptions{Command: []string{"/bin/sh", "-c", "seq 1 60000; exec sleep 600"}, Cols: 100, Rows: 30}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		hello, err := c.Hello()
+		if err != nil {
+			t.Fatal(err)
+		}
+		upgraded := make(chan struct{})
+		go func() {
+			defer close(upgraded)
+			if conn, err := localDial(); err == nil {
+				requestUpgrade(conn, two)
+				conn.Close()
+			}
+		}()
+		time.Sleep(time.Duration(i) * 15 * time.Millisecond)
+		if err := c.Shutdown(); err != nil {
+			t.Fatalf("round %d: %v", i, err)
+		}
+		<-upgraded
+		for end := time.Now().Add(4 * time.Second); processRuns(hello.PID); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("round %d: the server said that it ends, and goes on", i)
+			}
+		}
+	}
+}
+
+// processRuns tells whether a process runs, and is no zombie.
+func processRuns(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	return err == nil && !strings.Contains(string(b), ") Z ")
 }

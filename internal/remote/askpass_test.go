@@ -12,9 +12,25 @@ import (
 
 func TestKindOf(t *testing.T) {
 	for prompt, want := range map[string]Kind{
-		"me@host's password: ":                                                  Secret,
-		"Enter passphrase for key '/home/me/.ssh/id_ed25519': ":                 Secret,
-		"(me@host) Verification code: ":                                         Code,
+		"me@host's password: ": Secret,
+		"Enter passphrase for key '/home/me/.ssh/id_ed25519': ": Secret,
+		"(me@host) Verification code: ":                         Code,
+		// Names that hold a word for a code, of hosts, users and files.
+		"me@codebox's password: ":                                               Secret,
+		"token@vscode-dev.example.com's password:":                              Secret,
+		"me@my-code's password: ":                                               Secret,
+		"(me@token-svc) Password: ":                                             Secret,
+		"Password for me@codebox:":                                              Secret,
+		"(me@host) Password for code:":                                          Secret,
+		"Enter passphrase for key '/home/me/code/id_ed25519': ":                 Secret,
+		"Enter passphrase for key '/home/me/my code/id token': ":                Secret,
+		"Enter password and token:":                                             Secret,
+		"(me@codebox) Passcode or option (1-3): ":                               Code,
+		"Enter the code from your authenticator app:":                           Code,
+		"OTP password:":                                                         Code,
+		"(me@host) Bestätigungscode: ":                                          Code,
+		"Token: ":                                                               Code,
+		"(me@host) PIN: ":                                                       Secret,
 		"One-time password (OATH) for `me': ":                                   Code,
 		"Are you sure you want to continue connecting (yes/no/[fingerprint])? ": Confirm,
 	} {
@@ -136,6 +152,39 @@ func TestLinkAsksOnlyWhenAllowed(t *testing.T) {
 	}
 	l.Login()
 	l.Answer(sts.waitQuestion(t).ID, "hunter2")
+	sts.waitFor(t, Online)
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Shutdown()
+	c.Close()
+}
+
+// ssh asks again after a wrong password, and so does Lex: it does not give
+// the wrong one again by itself, which may lock the user out.
+func TestWrongPassword(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_SSH_ASK", "password")
+	t.Setenv("FAKE_SSH_PASSWORD", "hunter2")
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: servers, Ask: true, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	q := sts.waitQuestion(t)
+	if q.Again {
+		t.Error("the first question says that it is asked again")
+	}
+	l.Answer(q.ID, "hunter1")
+	if q = sts.waitQuestion(t); !q.Again || q.Kind != Secret {
+		t.Errorf("after a wrong password: %+v", q)
+	}
+	if n := m.asks(); n != 2 {
+		t.Errorf("ssh asked %d times by now, want 2", n)
+	}
+	l.Answer(q.ID, "hunter2")
 	sts.waitFor(t, Online)
 	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
 	if err != nil {

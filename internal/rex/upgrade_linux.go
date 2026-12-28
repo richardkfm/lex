@@ -258,6 +258,9 @@ func (s *Server) upgrade(exe string, by *lineConn, id int64) error {
 		time.Sleep(5 * time.Millisecond)
 	}
 	defer gate.Unlock()
+	if s.ending.Load() {
+		return errors.New("it is ending")
+	}
 
 	// Whoever reads stops at a deadline that is over.
 	type reader struct {
@@ -371,22 +374,13 @@ func (s *Server) upgrade(exe string, by *lineConn, id int64) error {
 		}
 	}()
 	for _, ss := range all {
-		select {
-		case <-ss.read:
-			// Its program ends too, unless it only left its terminal.
-			select {
-			case <-ss.done:
-			case <-time.After(300 * time.Millisecond):
-			}
-		default:
-		}
 		for i := 0; len(ss.replies) > 0 && i < 50; i++ {
 			time.Sleep(5 * time.Millisecond)
 		}
 		hs := ss.held(true)
 		if !hs.Exited {
 			if hs.FD, err = keep(ss.p.master); err != nil {
-				return err
+				return errors.New("a pane is closing: try again") // killed, and yet to end
 			}
 		}
 		h.Sessions = append(h.Sessions, hs)

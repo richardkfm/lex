@@ -31,7 +31,7 @@ var servers string
 // command, as a .bashrc may; $FAKE_SSH_UNAME puts a uname of that answer
 // on the PATH. $FAKE_SSH_ASK has it ask, through $SSH_ASKPASS, whether to
 // trust the host's key (hostkey), the password (password, which is
-// $FAKE_SSH_PASSWORD) and a one-time code (code, $FAKE_SSH_CODE), in
+// $FAKE_SSH_PASSWORD, for which it asks three times) and a one-time code (code, $FAKE_SSH_CODE), in
 // that order, and fail without asking under BatchMode.
 const fakeSSH = `#!/bin/sh
 echo "$*" >> "$FAKE_SSH_LOG"
@@ -49,7 +49,13 @@ if [ -n "$FAKE_SSH_ASK" ]; then
 	case ",$FAKE_SSH_ASK," in *,hostkey,*) ask hostkey "The authenticity of host 'host (127.0.0.1)' can't be established.
 ED25519 key fingerprint is SHA256:abc.
 Are you sure you want to continue connecting (yes/no/[fingerprint])? " yes;; esac
-	case ",$FAKE_SSH_ASK," in *,password,*) ask password "me@host's password: " "$FAKE_SSH_PASSWORD";; esac
+	case ",$FAKE_SSH_ASK," in *,password,*)
+		for try in 1 2 3; do
+			echo "asked password" >> "$FAKE_SSH_LOG"
+			a=$("$SSH_ASKPASS" "me@host's password: ") && [ "$a" = "$FAKE_SSH_PASSWORD" ] && break
+			[ -n "$a" ] && [ $try != 3 ] || { echo "me@host: Permission denied (password)." >&2; exit 255; }
+		done;;
+	esac
 	case ",$FAKE_SSH_ASK," in *,code,*) ask code "(me@host) Verification code: " "$FAKE_SSH_CODE";; esac
 fi
 while [ "$1" != "--" ]; do shift; done
@@ -231,8 +237,22 @@ func (o *output) waitFor(t *testing.T, mark int, want string) {
 // in it, whose pane has the lex command; once the link drops, it connects
 // again, without putting the server there again, and the pane comes back
 // with what the session printed meanwhile.
-func TestLink(t *testing.T) {
+func TestLink(t *testing.T) { testLink(t, newMachine(t)) }
+
+// The same where the home is reached through a link, as with /home on
+// another disk: the servers in use are known by their paths without it.
+func TestLinkLinkedHome(t *testing.T) {
 	m := newMachine(t)
+	link := m.home + "-link"
+	if err := os.Symlink(m.home, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	t.Setenv("FAKE_HOME", link)
+	testLink(t, m)
+}
+
+func testLink(t *testing.T, m *machine) {
 	t.Setenv("FAKE_SSH_JUNK", "1")
 	sts := newStatuses()
 	l, err := New("test-host", Options{Servers: servers, OnStatus: sts.add})

@@ -52,3 +52,7 @@ func openMaster() (*os.File, string, error) {
 	}
 	return master, string(name[:n]), nil
 }
+
+// awaitEnd would return once the process ended, for an upgrade, which only
+// Linux has.
+func (p *pty) awaitEnd() {}

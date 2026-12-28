@@ -134,8 +134,8 @@ func cliNew(c *rex.Client, args []string, out io.Writer) error {
 	return open(c, &rex.Place{Tab: true, Beside: self(), Name: flags["name"]}, flags, command, out)
 }
 
-// onePane is the pane that close and focus name.
-func onePane(c *rex.Client, name string, args, bools []string) (sid string, flags map[string]string, err error) {
+// onePane is the pane that close and focus name, as find has it.
+func onePane(c *rex.Client, name string, find func(*rex.Client, string) (string, error), args, bools []string) (sid string, flags map[string]string, err error) {
 	flags, rest, err := cliArgs(args, bools, nil)
 	if err != nil {
 		return "", nil, err
@@ -143,12 +143,12 @@ func onePane(c *rex.Client, name string, args, bools []string) (sid string, flag
 	if len(rest) != 1 {
 		return "", nil, fmt.Errorf("which pane? (lex %s <pane>)", name)
 	}
-	sid, err = paneRef(c, rest[0])
+	sid, err = find(c, rest[0])
 	return sid, flags, err
 }
 
 func cliClose(c *rex.Client, args []string, out io.Writer) error {
-	sid, flags, err := onePane(c, "close", args, []string{"force"})
+	sid, flags, err := onePane(c, "close", targetRef, args, []string{"force"})
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func cliClose(c *rex.Client, args []string, out io.Writer) error {
 }
 
 func cliFocus(c *rex.Client, args []string, out io.Writer) error {
-	sid, _, err := onePane(c, "focus", args, nil)
+	sid, _, err := onePane(c, "focus", paneRef, args, nil)
 	if err != nil {
 		return err
 	}

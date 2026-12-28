@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // askpassEnv carries the address and the token of the link's questions
@@ -45,6 +46,9 @@ type Question struct {
 	ID     int
 	Prompt string
 	Kind   Kind
+	// Again tells that this try asked the same before: ssh does so when it
+	// could not log in with the answer.
+	Again bool
 }
 
 type askRequest struct {
@@ -82,16 +86,41 @@ func AskpassMain() {
 	os.Exit(0)
 }
 
-// kindOf tells what a prompt of ssh's asks for.
+// kindOf tells what a prompt of ssh's asks for: a secret, unless the words
+// of the prompt say that it is a code. The names in it do not count: of the
+// user and the host, which may be "codebox", and of a key's file.
 func kindOf(prompt string) Kind {
-	p := strings.ToLower(prompt)
+	p := strings.ToLower(strings.TrimSpace(prompt))
 	if strings.Contains(p, "(yes/no") {
 		return Confirm
 	}
-	for _, w := range []string{"code", "token", "otp", "one-time", "verification", "authenticator"} {
-		if strings.Contains(p, w) {
-			return Code
+	if strings.HasPrefix(p, "enter passphrase for ") || strings.HasSuffix(p, "'s password:") {
+		return Secret // ssh's own
+	}
+	// The host's own, after "(user@host) ".
+	if rest, ok := strings.CutPrefix(p, "("); ok {
+		if who, rest, ok := strings.Cut(rest, ") "); ok && strings.Contains(who, "@") {
+			p = rest
 		}
+	}
+	var password, code bool
+	for _, field := range strings.Fields(p) {
+		if strings.ContainsAny(field, "@/\\") {
+			continue
+		}
+		for _, w := range strings.FieldsFunc(field, func(r rune) bool { return !unicode.IsLetter(r) }) {
+			switch {
+			case w == "password" || w == "passphrase":
+				password = true
+			case w == "otp" || w == "totp" || w == "hotp" || w == "verification":
+				return Code // "OTP password", "Verification password"
+			case w == "token" || w == "tokens" || w == "codes" || w == "authenticator" || strings.HasSuffix(w, "code"):
+				code = true // "passcode" and "Bestätigungscode" too
+			}
+		}
+	}
+	if strings.Contains(p, "one-time") || strings.Contains(p, "one time") || code && !password {
+		return Code
 	}
 	return Secret
 }
@@ -110,10 +139,8 @@ type asker struct {
 	pending *Question
 	reply   chan askReply
 	nextID  int
-	// remembered are the secrets answered in this try, by prompt: ssh
-	// asks again as the try runs it again (to install the server), and
-	// the user answers once. Forgotten as the try ends.
-	remembered map[string]string
+	// answered are the prompts the user answered in this try.
+	answered map[string]bool
 	// asked and password tell what this try asked.
 	asked, password bool
 }
@@ -189,12 +216,7 @@ func (l *Link) ask1(prompt string) askReply {
 	reply := make(chan askReply, 1)
 	l.mu.Lock()
 	a := l.ask
-	if q.Kind == Secret {
-		if ans, ok := a.remembered[prompt]; ok {
-			l.mu.Unlock()
-			return askReply{OK: true, Answer: ans}
-		}
-	}
+	q.Again = a.answered[prompt]
 	if a.reply != nil {
 		a.reply <- askReply{} // one question at a time: the one before is dropped
 	}
@@ -216,11 +238,11 @@ func (l *Link) ask1(prompt string) askReply {
 	if a.pending == q {
 		a.pending, a.reply = nil, nil
 	}
-	if r.OK && q.Kind == Secret {
-		if a.remembered == nil {
-			a.remembered = map[string]string{}
+	if r.OK {
+		if a.answered == nil {
+			a.answered = map[string]bool{}
 		}
-		a.remembered[prompt] = r.Answer
+		a.answered[prompt] = true
 	}
 	if r.OK && q.isPassword() {
 		a.password = true
@@ -259,7 +281,7 @@ func (l *Link) asking() bool {
 	return l.ask != nil && l.ask.pending != nil
 }
 
-// endTry forgets what the try remembered, and returns what it asked.
+// endTry forgets what the try asked, and returns it.
 func (l *Link) endTry() (asked, password bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -268,7 +290,7 @@ func (l *Link) endTry() (asked, password bool) {
 		return false, false
 	}
 	asked, password = a.asked, a.password
-	clear(a.remembered)
+	clear(a.answered)
 	a.asked, a.password = false, false
 	if a.reply != nil {
 		a.reply <- askReply{}

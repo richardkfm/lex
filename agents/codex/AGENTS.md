@@ -21,8 +21,9 @@ lex help                           # the usage
 ```
 
 - A pane is `left`, `right`, `up` or `down` (the one next to this pane that
-  way, in its tab), a program as `claude` or `codex` (the nearest pane
-  running it), or an ID from `lex list`, or its first characters. A pane
+  way, in its tab), a program as `claude` or `codex` (the pane of this tab
+  running it: of those in other tabs, `send`, `send-key` and `close` list the
+  IDs, to use only when the user means that pane), or an ID from `lex list`, or its first characters. A pane
   not next to this one shows `-` under WHERE: send to its ID, and ask the
   user when more than one pane could be meant. Never send to `.`, this pane.
 - `--paste` makes the lines one message, and `--enter` sends it. The other
@@ -34,6 +35,9 @@ lex help                           # the usage
 - After `running`, `lex list` shows what an agent says of itself: `working`,
   `idle`, `done`, `error`, or `blocked` when it waits for the user. Answer a
   blocked one's question or permission prompt only when the user asked you to.
+- `send` and `send-key` type nothing into a blocked pane but `Esc` and `C-c`,
+  and exit with 3: tell the user what it asks. Add `--answer` only when the
+  user told you the answer, never on your own.
 - `lex split [down] -- <command>` opens a pane beside this one, and `lex new`
   a tab; a command's pane stays when it ended. Read it with `lex capture
   <pane> --all`, then close it. Start an agent with its usual permissions, and

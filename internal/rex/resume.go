@@ -546,7 +546,7 @@ func (s *Server) resume(ss *session) error {
 	default:
 		text = "\x15" + text // Ctrl+U: not after what is typed there
 	}
-	return ss.send([]byte(text), false, false, true)
+	return ss.send([]byte(text), SendOptions{Enter: true, Answer: true})
 }
 
 // resumeSoon resumes once the session's shell is at its prompt.

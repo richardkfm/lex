@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"lex/internal/rex"
 )
@@ -264,13 +265,7 @@ func resolvePane(ref, self string, sessions []rex.SessionInfo, pl *paneLayout) (
 			return s.ID, nil
 		}
 	}
-	var running []rex.SessionInfo
-	for _, s := range sessions {
-		if !s.Exited && programMatches(s, ref) {
-			running = append(running, s)
-		}
-	}
-	if len(running) > 0 {
+	if running := runningPanes(ref, sessions); len(running) > 0 {
 		return pl.nearest(self, running).ID, nil
 	}
 	var found []string
@@ -286,6 +281,69 @@ func resolvePane(ref, self string, sessions []rex.SessionInfo, pl *paneLayout) (
 		return "", fmt.Errorf("no pane %q: name one by its ID, ., left, right, up, down, or the program it runs, as lex list shows them", ref)
 	}
 	return "", fmt.Errorf("more than one pane's ID starts with %q", ref)
+}
+
+// runningPanes are the panes that run the program ref names.
+func runningPanes(ref string, sessions []rex.SessionInfo) (running []rex.SessionInfo) {
+	for _, s := range sessions {
+		if !s.Exited && programMatches(s, ref) {
+			running = append(running, s)
+		}
+	}
+	return running
+}
+
+// resolveTarget is resolvePane for a pane to type into or close, where the
+// wrong one does harm: a program names one of self's tab only, and not self.
+// Once the one there ended, the nearest may be at work on something else. Of
+// the panes in other tabs the error tells the IDs. From outside Lex, a
+// program also names the one pane that runs it.
+func resolveTarget(ref, self string, sessions []rex.SessionInfo, pl *paneLayout) (string, error) {
+	running := runningPanes(ref, sessions)
+	byID := slices.ContainsFunc(sessions, func(s rex.SessionInfo) bool { return s.ID == ref })
+	if len(running) == 0 || byID || ref == "." || slices.Contains(directions, strings.ToLower(ref)) {
+		return resolvePane(ref, self, sessions, pl)
+	}
+	others := slices.DeleteFunc(slices.Clone(running), func(s rex.SessionInfo) bool { return s.ID == self })
+	if len(others) == 0 {
+		return "", fmt.Errorf("only this pane runs %s: to mean it, name it .", ref)
+	}
+	tab := pl.active
+	if self != "" {
+		tab = pl.panes[self].tab // 0 while the layout lacks it
+	}
+	here := slices.DeleteFunc(slices.Clone(others), func(s rex.SessionInfo) bool { return tab == 0 || pl.panes[s.ID].tab != tab })
+	switch {
+	case len(here) > 0:
+		return pl.nearest(self, here).ID, nil
+	case len(others) == 1 && tab == 0, len(others) == 1 && self == "":
+		return others[0].ID, nil
+	}
+	var text strings.Builder
+	if tab == 0 || self == "" {
+		fmt.Fprintf(&text, "more than one pane runs %s. Name one by its ID:", ref)
+	} else {
+		fmt.Fprintf(&text, "no other pane of this tab runs %s. To mean one of another tab, name it by its ID:", ref)
+	}
+	for _, s := range others {
+		where := "in no tab yet"
+		if p, ok := pl.panes[s.ID]; ok {
+			where = strings.TrimSpace(fmt.Sprintf("tab %d %s", p.tab, pl.names[p.tab]))
+		}
+		text.WriteString("\n" + printable("  "+s.ID+"  "+where+"  "+tildePath(s.Dir)))
+	}
+	return "", errors.New(text.String())
+}
+
+// printable is a line of text that others chose part of, as a directory's
+// name, without what would move the cursor or start another line.
+func printable(line string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return '?'
+		}
+		return r
+	}, line)
 }
 
 // nearest returns the pane of panes nearest to the pane self: another

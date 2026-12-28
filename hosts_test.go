@@ -53,8 +53,10 @@ keyed() {
 if [ -n "$FAKE_SSH_ASK" ] && ! keyed; then
 	case " $* " in *" BatchMode=yes "*) echo "me@host: Permission denied (publickey,password,keyboard-interactive)." >&2; exit 255;; esac
 	echo asked >> "$FAKE_HOME/asked"
-	a=$("$SSH_ASKPASS" "me@host's password: ") && [ "$a" = "$FAKE_SSH_PASSWORD" ] ||
-		{ echo "me@host: Permission denied (password)." >&2; exit 255; }
+	for try in 1 2 3; do
+		a=$("$SSH_ASKPASS" "me@host's password: ") && [ "$a" = "$FAKE_SSH_PASSWORD" ] && break
+		[ -n "$a" ] && [ $try != 3 ] || { echo "me@host: Permission denied (password)." >&2; exit 255; }
+	done
 	a=$("$SSH_ASKPASS" "(me@host) Verification code: ") && [ "$a" = "$FAKE_SSH_CODE" ] ||
 		{ echo "me@host: Permission denied (keyboard-interactive)." >&2; exit 255; }
 fi
