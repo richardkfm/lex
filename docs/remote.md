@@ -72,7 +72,8 @@ Lex runs ssh as you would, so `~/.ssh/config` applies: `User`, `Port`,
 With a key or an agent, nothing asks. When ssh asks something instead (a
 password, a code from your phone, the passphrase of a key, whether to
 trust a host key it does not know), the question shows in the tab, and
-Lex sends ssh your answer. Lex keeps no password.
+Lex sends ssh your answer. Lex keeps no password. When ssh asks the same
+again, as after a mistyped password, so does the tab, and it says so.
 
 Lex asks only when you act: as you open a tab on the host, click
 **Log In**, or come back to a tab whose link dropped. The tries Lex makes

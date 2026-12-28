@@ -118,6 +118,10 @@ func (a *App) questionForm(p *Pane) {
 			s.TextColor(func() s.Color { return a.k().text }))
 		ui.Text(func() string { return strings.TrimSpace(q().Prompt) }).Style(s.FontSize(12), s.LineHeight(1.4),
 			s.TextAlign(s.Center), muted)
+		ui.Show(func() bool { return q().Again }, func() {
+			ui.Text("ssh asks again: the last answer may have been wrong.").Style(s.FontSize(12), s.TextAlign(s.Center),
+				s.TextColor(func() s.Color { return a.k().danger }))
+		})
 		field := func(kind remote.Kind, label string) {
 			ui.Show(func() bool { return q().Kind == kind }, func() {
 				in := ui.TextInput(answer).Password(kind == remote.Secret).OnSubmit(a.act(submit))

@@ -45,7 +45,18 @@ func TestRemoteLogin(t *testing.T) {
 
 	a.newHostTab("test-host")
 	p := a.tab().Focus
-	answer(t, tt, a, p, remote.Secret, "hunter2")
+	const again = "the last answer may have been wrong"
+	waitFor(t, tt, "the question", func() bool { return a.questionOf(p) != nil })
+	first := a.questionOf(p).ID
+	if tt.Frame(); containsText(tt.Texts(), again) {
+		t.Error("the first question says that it is asked again")
+	}
+	answer(t, tt, a, p, remote.Secret, "hunter1")
+	waitFor(t, tt, "the question again, saying so", func() bool {
+		q := a.questionOf(p)
+		return q != nil && q.ID != first && containsText(tt.Texts(), again)
+	})
+	answer(t, tt, a, p, remote.Secret, "hunter2") // typed at once: the field has the focus
 	answer(t, tt, a, p, remote.Code, "123456")
 	waitFor(t, tt, "the remote shell", func() bool { return paneShows(p, testShell.prompt) })
 	waitFor(t, tt, "the key offer", func() bool { return containsText(tt.Texts(), "with a key from now on") })
