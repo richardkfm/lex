@@ -360,3 +360,38 @@ func TestCreateAgain(t *testing.T) {
 		t.Error("took a bad ID")
 	}
 }
+
+// Esc and Ctrl+C reach a program that waits for the user, and one that
+// begins to as a text is typed does not get the Enter after it.
+func TestSendWhileBlocked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	c := sendServer(t)
+	blocked := `printf '\033]7501;state=blocked:kind=permission:msg=UnVuIGl0Pw\033\\'; `
+	id := shSession(t, c, `trap 'echo stopped' INT; `+blocked+`echo asks; while :; do sleep 0.1; done`)
+	if !eventually(5*time.Second, shows(c, id, "asks")) {
+		t.Fatal("it does not ask")
+	}
+	up, _ := KeyBytes("Up")
+	if err := c.SendKeys(id, up); !WaitsForUser(err) || !strings.Contains(err.Error(), `"Run it?"`) {
+		t.Errorf("Up: %v", err)
+	}
+	if err := c.SendKeys(id, []byte{0x1b}); err != nil {
+		t.Errorf("Esc: %v", err)
+	}
+	if err := c.SendKeys(id, []byte{3}); err != nil {
+		t.Errorf("Ctrl+C: %v", err)
+	}
+	if !eventually(5*time.Second, shows(c, id, "stopped")) {
+		t.Error("Ctrl+C did not stop it")
+	}
+
+	id = shSession(t, c, `stty raw -echo; echo ready; dd bs=1 count=1 2>/dev/null; `+blocked+`cat | od -An -c`)
+	if !eventually(5*time.Second, shows(c, id, "ready")) {
+		t.Fatal("it is not ready")
+	}
+	if err := c.SendEnter(id, []byte("x"), false); !WaitsForUser(err) || !strings.Contains(err.Error(), "Enter was not pressed") {
+		t.Errorf("blocked as the text was typed: %v", err)
+	}
+}

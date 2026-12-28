@@ -44,6 +44,10 @@ type Request struct {
 	// Keys tells that Data is keys pressed rather than text: the cursor
 	// keys are sent as the program asked for them.
 	Keys bool `json:"keys,omitempty"`
+	// Answer has "send" and "sendEnter" type into a pane whose program
+	// waits for the user, as for a permission: they refuse it otherwise
+	// (WaitsForUser).
+	Answer bool `json:"answer,omitempty"`
 	// Lines is how many lines "capture" returns, from the end: the
 	// session's height when 0; All returns them all.
 	Lines int `json:"lines,omitempty"`

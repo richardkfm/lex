@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +93,44 @@ func TestProgramLabel(t *testing.T) {
 	for prog, want := range map[string]string{"claude": "Claude Code (claude)", "codex": "Codex", "zsh": "zsh", "lazygit": "Git Changes (lazygit)"} {
 		if got := programLabel(rex.SessionInfo{Program: prog}); got != want {
 			t.Errorf("%s: %q, want %q", prog, got, want)
+		}
+	}
+}
+
+// Typing and closing take a program for one of this tab's panes only, and
+// tell the IDs of the others.
+func TestResolveTarget(t *testing.T) {
+	pl := parseLayout([]byte(testLayout), nil)
+	sessions := slices.Clone(testSessions)
+	sessions[3].Dir = "/src/other\n  ffff  tab 1"
+	for _, tc := range []struct{ ref, self, want, err string }{
+		{"codex", "aa1100000000", "cc3300000000", ""}, // this tab's
+		{"Claude Code", "bb2200000000", "aa1100000000", ""},
+		{"codex", "cc3300000000", "", "dd4400000000  tab 2  /src/other?  ffff  tab 1"},
+		{"claude", "dd4400000000", "", "aa1100000000  tab 1 work"},
+		{"claude", "aa1100000000", "", "only this pane runs claude"},
+		{"git-changes", "aa1100000000", "", "ab9900000000  in no tab yet"},
+		{"claude", "ab9900000000", "aa1100000000", ""}, // a pane in no tab yet, and the one that runs it
+		{"codex", "ab9900000000", "", "more than one pane runs codex"},
+		// From outside Lex: the tab that shows, then the one that runs it.
+		{"codex", "", "cc3300000000", ""},
+		{"lazygit", "", "ab9900000000", ""},
+		// What names one pane does so anywhere.
+		{"dd4400000000", "aa1100000000", "dd4400000000", ""},
+		{"dd44", "aa1100000000", "dd4400000000", ""},
+		{"right", "aa1100000000", "cc3300000000", ""},
+		{".", "aa1100000000", "aa1100000000", ""},
+		{"vim", "aa1100000000", "", "no pane"},
+	} {
+		got, err := resolveTarget(tc.ref, tc.self, sessions, pl)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%q from %q: %q %v, want an error of %q", tc.ref, tc.self, got, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%q from %q: %q %v, want %q", tc.ref, tc.self, got, err, tc.want)
 		}
 	}
 }

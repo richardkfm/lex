@@ -8,8 +8,8 @@ package cli
 // every pane's terminal, so they work with the window closed too.
 //
 //	lex list [--json]
-//	lex send <pane> [--enter] [--paste] [--] [text…]
-//	lex send-key <pane> <key>…
+//	lex send <pane> [--enter] [--paste] [--answer] [--] [text…]
+//	lex send-key <pane> [--answer] <key>…
 //	lex capture <pane> [--lines N | --all] [--json]
 //	lex wait <pane> [--timeout T] [--quiet T] [--json]       (wait.go)
 //	lex split [right|down] [--pane P] [--dir D] [-- cmd…]    (open.go)
@@ -51,8 +51,9 @@ var cliCommands = map[string]func(c *rex.Client, args []string, out io.Writer) e
 const cliUsage = `Usage:
   lex help                                        this text
   lex list [--json]                               the panes, with their IDs
-  lex send <pane> [--enter] [--paste] [text…]     type text into a pane (no text: stdin)
-  lex send-key <pane> <key>…                      press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
+  lex send <pane> [--enter] [--paste] [--answer] [text…]
+                                                  type text into a pane (no text: stdin)
+  lex send-key <pane> [--answer] <key>…           press keys: Enter, Esc, Tab, Up, C-c, M-x, F5…
   lex capture <pane> [--lines N | --all] [--json] the text a pane shows
   lex wait <pane> [--timeout T] [--quiet T] [--json]
                                                   wait until a pane is done or needs the user
@@ -71,11 +72,16 @@ these arguments ($LEX_BIN in a pane).
   left, right, up, down     the pane next to this one that way
   codex, claude, "Git Changes"…
                             the pane running that program, as list shows it;
-                            the nearest one to this pane when more do
+                            the nearest one to this pane when more do;
+                            send, send-key and close take it for this tab's
+                            only, and tell the IDs of those in others
   0f6273a5b840, 0f62        an ID from list, or the start of one
 send --enter presses Enter after the text, without the newline that ends
 text from stdin; --paste sends it as a paste, so that a program as Claude
 Code or Codex takes its lines as one message.
+A program that waits for the user, as for a permission, gets nothing typed
+but Esc and C-c: send and send-key say what it asks and exit with 3. Add
+--answer when the user wants the text or the keys to be the answer.
 capture prints the pane's last lines, as many as it is high, or N, or all
 of them with the scrollback; a full-screen program's screen has none.
 wait prints the result and exits with 0: done, 3: it waits for the user,
@@ -235,6 +241,26 @@ func paneRef(c *rex.Client, ref string) (string, error) {
 	return resolvePane(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c, sessions))
 }
 
+// targetRef is paneRef for a command that types into the pane or closes it
+// (resolveTarget).
+func targetRef(c *rex.Client, ref string) (string, error) {
+	sessions, err := c.List()
+	if err != nil {
+		return "", err
+	}
+	return resolveTarget(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c, sessions))
+}
+
+// typed is the result of typing into a pane: of one that waits for the user,
+// how to go on.
+func typed(name string, err error) error {
+	if !rex.WaitsForUser(err) {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Lex %s: %v\nRead it with lex capture. If the user wants this typed as the answer, add --answer.\n", name, err)
+	return exitCode(exitBlocked)
+}
+
 // loadLayout returns the panes of the layout the app keeps in the server,
 // and those of sessions the app has yet to place.
 func loadLayout(c *rex.Client, sessions []rex.SessionInfo) *paneLayout {
@@ -361,19 +387,16 @@ func paneState(s rex.SessionInfo) string {
 }
 
 func cliSend(c *rex.Client, args []string, out io.Writer) error {
-	flags, rest, err := cliArgs(args, []string{"enter", "paste"}, nil)
+	flags, rest, err := cliArgs(args, []string{"enter", "paste", "answer"}, nil)
 	if err != nil {
 		return err
 	}
 	if len(rest) == 0 {
 		return errors.New("which pane? (lex send <pane> [text…])")
 	}
-	ref, err := paneRef(c, rest[0])
+	ref, err := targetRef(c, rest[0])
 	if err != nil {
 		return err
-	}
-	if self := os.Getenv("LEX_SESSION"); ref == self && rest[0] != "." && !strings.HasPrefix(self, strings.ToLower(rest[0])) {
-		return fmt.Errorf("only this pane runs %s: to type into it, name it .", rest[0])
 	}
 	var text []byte
 	if len(rest) > 1 {
@@ -385,13 +408,11 @@ func cliSend(c *rex.Client, args []string, out io.Writer) error {
 		// an Enter before --enter's.
 		text = trimNewline(text)
 	}
-	if flags["enter"] != "" {
-		return c.SendEnter(ref, text, flags["paste"] != "")
-	}
-	if len(text) == 0 {
+	o := rex.SendOptions{Paste: flags["paste"] != "", Enter: flags["enter"] != "", Answer: flags["answer"] != ""}
+	if len(text) == 0 && !o.Enter {
 		return nil
 	}
-	return c.Send(ref, text, flags["paste"] != "")
+	return typed("send", c.SendWith(ref, text, o))
 }
 
 // trimNewline returns text without the one newline that ends it, if any.
@@ -406,14 +427,14 @@ func trimNewline(text []byte) []byte {
 }
 
 func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
-	_, rest, err := cliArgs(args, nil, nil)
+	flags, rest, err := cliArgs(args, []string{"answer"}, nil)
 	if err != nil {
 		return err
 	}
 	if len(rest) < 2 {
 		return errors.New("which pane and keys? (lex send-key <pane> <key>…)")
 	}
-	ref, err := paneRef(c, rest[0])
+	ref, err := targetRef(c, rest[0])
 	if err != nil {
 		return err
 	}
@@ -425,7 +446,7 @@ func cliSendKey(c *rex.Client, args []string, out io.Writer) error {
 		}
 		keys = append(keys, b...)
 	}
-	return c.SendKeys(ref, keys)
+	return typed("send-key", c.SendWith(ref, keys, rex.SendOptions{Keys: true, Answer: flags["answer"] != ""}))
 }
 
 func cliCapture(c *rex.Client, args []string, out io.Writer) error {

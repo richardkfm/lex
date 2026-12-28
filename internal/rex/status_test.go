@@ -215,7 +215,19 @@ read line
 	}
 	c.Send(in.ID, []byte(script+"\n"), false)
 	wait("blocked permission")
-	c.Send(in.ID, []byte("working\n"), false)
+	// What is not meant as the answer is not typed, but for what stops.
+	for _, o := range []SendOptions{{}, {Enter: true}, {Paste: true, Enter: true}, {Keys: true}} {
+		if err := c.SendWith(in.ID, []byte("error"), o); !WaitsForUser(err) || !strings.Contains(err.Error(), "(permission)") {
+			t.Errorf("%+v: %v", o, err)
+		}
+	}
+	if err := c.SendEnter(in.ID, nil, false); !WaitsForUser(err) {
+		t.Errorf("Enter alone: %v", err)
+	}
+	wait("blocked permission")
+	if err := c.SendWith(in.ID, []byte("working\n"), SendOptions{Answer: true}); err != nil {
+		t.Error(err)
+	}
 	wait("working")
 	c.Send(in.ID, []byte("\n"), false)
 	wait("none") // the shell is back

@@ -58,6 +58,21 @@ Code or Codex take a prompt of several lines as one message, and
 and drops the newline that ends text from stdin, as a heredoc's.
 `list --json` and `capture --json` give everything as JSON, for scripts.
 
+What types into a pane or closes it takes care not to reach the wrong one:
+
+- `send`, `send-key` and `close` take a program's name for a pane of this
+  tab only. When none there runs it, as after the Codex next to you ended,
+  they do nothing and list the panes of other tabs that do, with their IDs:
+  name one by its ID to mean it. From outside Lex, a name also finds the only
+  pane that runs the program.
+- `send` and `send-key` type nothing into a program that says it waits for
+  you (`blocked` in `list`), as an agent that asks for a permission, since the
+  Enter after a text would allow what it asks. They print what it waits for
+  and exit with 3. `--answer` types it all the same, as the answer. `Esc` and
+  `C-c`, which stop or decline, always go through. What you type in the
+  window is never held back, and neither is a program that does not report
+  its state.
+
 ## Opening panes and waiting for them
 
 `split` opens a pane right of the one it runs in, or below it with `down`,

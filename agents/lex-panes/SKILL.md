@@ -33,7 +33,10 @@ lex help                                # the usage
 - `left`, `right`, `up`, `down`: the pane next to this one that way, in this
   tab. "The pane on the right" is `right`, "the pane below" is `down`.
 - `claude`, `codex`, `"Claude Code"`, or any program as `lex list` names it:
-  the nearest pane running it, other than this one.
+  the pane of this tab running it, other than this one. For `send`,
+  `send-key` and `close` one in another tab does not count: the error lists
+  those with their IDs. Send to such an ID only when it is the pane the user
+  means; when the one here has ended, ask.
 - An ID from `lex list`, or its first few characters.
 - `.` is this pane: never send to it.
 
@@ -69,6 +72,11 @@ After `running`, `lex list` shows what an agent says of itself: `working`,
 `idle` or `done` when it takes a new message, `error`, or `blocked` when it
 waits for the user. Tell the user of a blocked one, and answer its question
 or permission prompt only when the user asked you to.
+
+`send` and `send-key` type nothing into a blocked pane but `Esc` and `C-c`:
+they say what it waits for and exit with 3, as your text or its Enter could
+approve something. Tell the user what it asks. Only when the user told you
+the answer, repeat the command with `--answer`. Never add it on your own.
 
 ## Starting an agent or a command in a new pane
 
