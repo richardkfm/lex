@@ -231,7 +231,11 @@ func (o *output) waitFor(t *testing.T, mark int, want string) {
 // in it, whose pane has the lex command; once the link drops, it connects
 // again, without putting the server there again, and the pane comes back
 // with what the session printed meanwhile.
-func TestLink(t *testing.T) {
+func TestLink(t *testing.T) { testLink(t, newMachine(t)) }
+
+// The same where the home is reached through a link, as with /home on
+// another disk: the servers in use are known by their paths without it.
+func TestLinkLinkedHome(t *testing.T) {
 	m := newMachine(t)
 	t.Setenv("FAKE_SSH_JUNK", "1")
 	sts := newStatuses()
@@ -239,6 +243,16 @@ func TestLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	link := m.home + "-link"
+	if err := os.Symlink(m.home, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(link) })
+	t.Setenv("FAKE_HOME", link)
+	testLink(t, m)
+}
+
+func testLink(t *testing.T, m *machine) {
 	defer l.Close()
 	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial, Reconnect: true})
 	if err != nil {

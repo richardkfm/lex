@@ -463,8 +463,9 @@ const (
 // not there, it says "lex-install <uname -m>", reads "<id> <length>" and
 // the server's archive, as Pack makes it, and installs it: it unpacks
 // it, checks that it runs, moves it into place, deletes the servers of
-// other builds that no process runs from, then runs its bridge, all in
-// the one ssh, which logs in once. A machine other than Linux says
+// other builds that no process runs from (/proc has their paths without
+// links, as the home may have), then runs its bridge, all in the one ssh,
+// which logs in once. A machine other than Linux says
 // "lex-unsupported <uname -sm>".
 func probeScript(srv map[string]*bundle) string {
 	id := func(arch string) string {
@@ -487,7 +488,7 @@ func probeScript(srv map[string]*bundle) string {
 		`"$t/lex-server" check >/dev/null || { rm -rf "$t"; exit ` + fmt.Sprint(exitNoRun) + `; }`,
 		`{ mkdir -p "$d" && mv -f "$t/libghostty-vt.so" "$d/" && mv -f "$t/lex-server" "$d/"; } || { rm -rf "$t"; exit 1; }`,
 		`rm -rf "$t"`,
-		`for o in "$b"/*; do [ "$o" = "$d" ] && continue; u=; for p in /proc/[0-9]*/exe; do case "$(readlink "$p" 2>/dev/null)" in "$o"/*) u=1; break;; esac; done; [ -n "$u" ] || rm -rf "$o"; done`,
+		`r=$(cd "$b" && pwd -P) && for o in "$r"/*; do [ "$o" = "$r/$id" ] && continue; u=; for p in /proc/[0-9]*/exe; do case "$(readlink "$p" 2>/dev/null)" in "$o"/*) u=1; break;; esac; done; [ -n "$u" ] || rm -rf "$o"; done`,
 		bridge,
 	}, "; ")
 }
