@@ -157,11 +157,15 @@ type Link struct {
 	status               Status
 	sess                 *mux.Session
 	cmd                  *process // the ssh running the bridge, while online
-	changed              chan struct{}
-	retry                chan struct{}
-	done                 chan struct{}
-	once                 sync.Once
-	exited               chan struct{}
+	trying               *process // the ssh of the try that runs
+	// noCommand has ssh leave out the RemoteCommand of ~/.ssh/config, for
+	// a host that has one (Options).
+	noCommand bool
+	changed   chan struct{}
+	retry     chan struct{}
+	done      chan struct{}
+	once      sync.Once
+	exited    chan struct{}
 }
 
 // New starts a link to host, an ssh destination: a name of ~/.ssh/config,
@@ -288,16 +292,46 @@ func (l *Link) SetIdentity(path string) {
 	l.mu.Unlock()
 }
 
-// Reconnect drops the link, when it is up, and connects again at once:
-// for a link that seems stuck, and for tests, as a network that drops.
+// Reconnect drops the link, or a try that runs, unless that one asks the
+// user, and connects again at once: for a link that seems stuck, and for
+// tests, as a network that drops.
 func (l *Link) Reconnect() {
 	l.mu.Lock()
 	cmd := l.cmd
+	if cmd == nil && l.trying != nil && (l.ask == nil || l.ask.pending == nil) {
+		cmd = l.trying
+		l.interactive = l.interactive || l.tryAsks
+	}
 	l.mu.Unlock()
 	l.Retry() // no wait before the next try
 	if cmd != nil {
 		go cmd.stop()
 	}
+}
+
+// Options are the options that ssh needs for the host besides those of
+// ~/.ssh/config, for one run in a terminal too.
+func (l *Link) Options() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.noCommand {
+		return []string{"-o", "RemoteCommand=none"}
+	}
+	return nil
+}
+
+// dropCommand tells whether a try failed as ~/.ssh/config has a
+// RemoteCommand for the host, as to attach to tmux, next to which ssh runs
+// no other: the next tries leave it out. Not every one does, as an ssh
+// before OpenSSH 7.6 does not know the option.
+func (l *Link) dropCommand(err error) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.noCommand || !strings.Contains(err.Error(), "command-line and remote command") {
+		return false
+	}
+	l.noCommand = true
+	return true
 }
 
 // Close ends the link; the machine's sessions go on.
@@ -352,6 +386,9 @@ func (l *Link) run() {
 		interactive := l.startTry()
 		l.set(Status{State: Connecting, Err: l.Status().Err, Interactive: interactive}, nil, nil)
 		s, cmd, err := l.connect()
+		if err != nil && l.dropCommand(err) {
+			s, cmd, err = l.connect()
+		}
 		asked, password := l.endTry()
 		if err != nil {
 			var stop *stopError

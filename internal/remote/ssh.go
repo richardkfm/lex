@@ -67,6 +67,7 @@ func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 	if identity != "" {
 		args = append(args, "-i", identity)
 	}
+	args = append(args, l.Options()...)
 	args = append(args, "--", l.host, "sh -c '"+script+"'")
 	cmd := exec.Command(name, args...)
 	cmd.Env = env
@@ -121,12 +122,15 @@ func (p *process) stop() error {
 	return p.err
 }
 
-// wait waits for the process to end by itself.
+// wait waits for the process to end by itself, as one does whose output
+// ended, but not for long.
 func (p *process) wait() error {
 	p.once.Do(func() {
 		if p.in != nil {
 			p.in.Close()
 		}
+		kill := time.AfterFunc(endDelay, func() { p.cmd.Process.Kill() })
+		defer kill.Stop()
 		p.err = exitError(p.cmd.Wait())
 	})
 	return p.err
@@ -135,6 +139,7 @@ func (p *process) wait() error {
 const (
 	waitDelay = 2 * time.Second // for what ssh left behind to close its output
 	killDelay = time.Second     // for ssh to end when asked to
+	endDelay  = 5 * time.Second // for ssh to end once its output did
 )
 
 // exitError is how ssh exited, from what Wait returned: well, when only
@@ -188,8 +193,9 @@ func authFailure(msg string) bool {
 }
 
 // marker reads what the script says, past what the login printed before
-// it (a .bashrc may echo): its first line that starts with "lex-".
-func (l *Link) marker(p *process) (string, error) {
+// it (a .bashrc may echo): its first line that starts with "lex-". It waits
+// for left at most.
+func (l *Link) marker(p *process, left time.Duration) (string, error) {
 	type result struct {
 		line string
 		err  error
@@ -213,8 +219,7 @@ func (l *Link) marker(p *process) (string, error) {
 		p.stop()
 		ch <- result{"", errors.New("the machine printed too much before Lex's answer")}
 	}()
-	// The time to log in runs while ssh asks the user nothing.
-	left := markerTimeout
+	// The time runs while ssh asks the user nothing.
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
@@ -249,7 +254,9 @@ func (l *Link) connect() (*mux.Session, *process, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	m, err := l.marker(p)
+	l.setTrying(p)
+	defer l.setTrying(nil)
+	m, err := l.marker(p, markerTimeout)
 	if err != nil {
 		if errors.Is(err, ErrClosed) {
 			return nil, nil, err
@@ -273,6 +280,63 @@ func (l *Link) connect() (*mux.Session, *process, error) {
 	p.stop()
 	return nil, nil, fmt.Errorf("%s answered %q", l.host, m)
 }
+
+func (l *Link) setTrying(p *process) {
+	l.mu.Lock()
+	l.trying = p
+	l.mu.Unlock()
+}
+
+// stallTimeout bounds how long ssh may take none of what Lex sends it, as
+// on a network that went: a slow one takes some all the time.
+var stallTimeout = time.Minute
+
+// send writes data to the probe, and stops it when that comes to a halt or
+// the link closes.
+func (l *Link) send(p *process, data []byte) error {
+	const piece = 16 << 10
+	wrote, stop := make(chan error), make(chan struct{})
+	defer close(stop)
+	go func() {
+		for len(data) > 0 {
+			n, err := p.in.Write(data[:min(piece, len(data))])
+			data = data[n:]
+			select {
+			case wrote <- err:
+			case <-stop:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+		close(wrote)
+	}()
+	stall := time.NewTimer(stallTimeout)
+	defer stall.Stop()
+	for {
+		select {
+		case err, more := <-wrote:
+			if err != nil || !more {
+				return err
+			}
+			stall.Reset(stallTimeout)
+		case <-stall.C:
+			p.stop()
+			l.avoidMaster(true)
+			return errStalled
+		case <-l.done:
+			p.stop()
+			return ErrClosed
+		}
+	}
+}
+
+// slowest is the slowest network, in bytes a second, that Lex waits for to
+// carry the server.
+const slowest = 16 << 10
+
+var errStalled = errors.New("the connection stalled")
 
 // install sends the probe p the server for arch, and waits for its
 // bridge.
@@ -299,10 +363,17 @@ func (l *Link) install(p *process, arch, machine string) error {
 	l.mu.Lock()
 	l.installs++
 	l.mu.Unlock()
-	if _, err := fmt.Fprintf(p.in, "%s %d\n", b.id, len(tgz)); err == nil {
-		_, err = p.in.Write(tgz)
+	err = l.send(p, append(fmt.Appendf(nil, "%s %d\n", b.id, len(tgz)), tgz...))
+	if errors.Is(err, ErrClosed) {
+		return err
 	}
-	m, err := l.marker(p)
+	if errors.Is(err, errStalled) {
+		return fmt.Errorf("putting Lex's server on %s: %w", l.host, err)
+	}
+	// Of another error, what the script or ssh said tells more. All may be
+	// with ssh still, which takes a few MB before the network does: a slow
+	// one has the time to carry it.
+	m, err := l.marker(p, markerTimeout+time.Duration(len(tgz)/slowest)*time.Second)
 	if err == nil && m == "lex-ok" {
 		return nil
 	}
