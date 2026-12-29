@@ -208,7 +208,7 @@ func TestProtocolError(t *testing.T) {
 	a, b := net.Pipe()
 	s := New(b, false, serve)
 	defer s.Close()
-	go a.Write(frame(frameData, 1, make([]byte, maxPayload+1)))
+	go a.Write(frame{frameData, 1, make([]byte, maxPayload+1)}.append(nil))
 	select {
 	case <-s.Done():
 	case <-time.After(2 * time.Second):

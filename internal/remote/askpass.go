@@ -244,10 +244,6 @@ func (l *Link) ask1(prompt string) askReply {
 		if a.pending == q {
 			a.pending, a.reply = nil, nil
 		}
-		if r.OK {
-			a.answered[prompt] = true
-			a.password = a.password || q.isPassword()
-		}
 		if l.status.Question != q {
 			return false
 		}
@@ -268,6 +264,11 @@ func (l *Link) reply(id int, r askReply) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if a := l.ask; a != nil && a.pending != nil && a.pending.ID == id {
+		// Noted here, while the try that asked goes on (endTry).
+		if r.OK {
+			a.answered[a.pending.Prompt] = true
+			a.password = a.password || a.pending.isPassword()
+		}
 		a.reply <- r
 		a.pending, a.reply = nil, nil
 	}

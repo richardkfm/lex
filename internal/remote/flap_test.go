@@ -116,3 +116,16 @@ func TestLinkAsksLate(t *testing.T) {
 		t.Errorf("askpass exited with %q, want 1", b)
 	}
 }
+
+// TestCloseAfterRetry: a link told to try again and then closed starts no
+// other ssh.
+func TestCloseAfterRetry(t *testing.T) {
+	l := &Link{changed: make(chan struct{}), retry: make(chan struct{}, 1), done: make(chan struct{})}
+	close(l.done)
+	for range 50 {
+		l.Retry()
+		if l.pause(0) {
+			t.Fatal("the closed link tries again")
+		}
+	}
+}

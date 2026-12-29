@@ -469,6 +469,10 @@ func (l *Link) pause(d time.Duration) bool {
 	case <-after:
 	case <-l.retry:
 	case <-l.done:
+	}
+	// Whatever woke it: a link told to try again and then closed starts no
+	// other ssh.
+	if l.closed() {
 		l.set(Status{State: Closed}, nil, nil)
 		return false
 	}
