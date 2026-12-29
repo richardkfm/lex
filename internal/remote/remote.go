@@ -267,8 +267,7 @@ func (l *Link) dial(target string) (net.Conn, error) {
 	}
 }
 
-// Retry has a waiting or stopped link try again at once, as when the
-// window has the focus again or the computer woke.
+// Retry has a waiting or stopped link try again at once.
 func (l *Link) Retry() {
 	select {
 	case l.retry <- struct{}{}:
@@ -405,10 +404,10 @@ func (l *Link) run() {
 				continue
 			}
 			l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait), Interactive: interactive, Asked: asked}, nil, nil)
-			if !l.pause(wait) {
+			var open bool
+			if wait, open = l.backOff(wait); !open {
 				return
 			}
-			wait = min(wait*2, maxWait)
 			continue
 		}
 		up := time.Now()
@@ -449,26 +448,51 @@ func (l *Link) run() {
 			continue
 		}
 		l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
-		if !l.pause(wait) {
+		var open bool
+		if wait, open = l.backOff(wait); !open {
 			return
 		}
-		wait = min(wait*2, maxWait)
 	}
 }
 
-// pause waits d, or for Retry when d is 0, and tells whether the link is
-// still open.
-func (l *Link) pause(d time.Duration) bool {
-	var after <-chan time.Time
-	if d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		after = t.C
+// wallClock is the time, which goes on as the computer sleeps while timers
+// stop. Tests change it.
+var wallClock = func() time.Time { return time.Now().Round(0) }
+
+// backOff pauses for wait before the next try, and returns the wait before
+// the one after it: twice as long, or the first again when the computer
+// slept meanwhile, whose network may take a moment to come back.
+func (l *Link) backOff(wait time.Duration) (next time.Duration, open bool) {
+	start := wallClock()
+	open = l.pause(wait)
+	if wallClock().Sub(start) > wait+5*time.Second {
+		return minWait, open
 	}
-	select {
-	case <-after:
-	case <-l.retry:
-	case <-l.done:
+	return min(wait*2, maxWait), open
+}
+
+// pause waits d, or for Retry when d is 0, and tells whether the link is
+// still open. The time the computer sleeps counts.
+func (l *Link) pause(d time.Duration) bool {
+	var after, look <-chan time.Time
+	if d > 0 {
+		t, tick := time.NewTimer(d), time.NewTicker(time.Second)
+		defer t.Stop()
+		defer tick.Stop()
+		after, look = t.C, tick.C
+	}
+	start := wallClock()
+	for {
+		select {
+		case <-after:
+		case <-look:
+			if wallClock().Sub(start) < d {
+				continue
+			}
+		case <-l.retry:
+		case <-l.done:
+		}
+		break
 	}
 	// Whatever woke it: a link told to try again and then closed starts no
 	// other ssh.

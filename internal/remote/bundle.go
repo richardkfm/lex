@@ -514,7 +514,11 @@ func probeScript(srv map[string]*bundle) string {
 		`"$t/lex-server" check >/dev/null || { rm -rf "$t"; exit ` + fmt.Sprint(exitNoRun) + `; }`,
 		`{ mkdir -p "$d" && mv -f "$t/libghostty-vt.so" "$d/" && mv -f "$t/lex-server" "$d/"; } || { rm -rf "$t"; exit 1; }`,
 		`rm -rf "$t"`,
-		`r=$(cd "$b" && pwd -P) && for o in "$r"/*; do [ "$o" = "$r/$id" ] && continue; u=; for p in /proc/[0-9]*/exe; do case "$(readlink "$p" 2>/dev/null)" in "$o"/*) u=1; break;; esac; done; [ -n "$u" ] || rm -rf "$o"; done`,
+		// One ls has the programs of all processes: a readlink for each made
+		// a busy machine with many wait for seconds. A build in use is told
+		// by its ID, as some ls change other letters of a path, and where the
+		// list lacks this shell's own ls failed, and every build stays.
+		`r=$(cd "$b" && pwd -P) && { p=$(ls -ln /proc/[0-9]*/exe 2>/dev/null); for o in "$r"/*; do [ "$o" = "$r/$id" ] && continue; case "$p" in *"/${o##*/}/"*) ;; *"/proc/$$/exe -> "*) rm -rf "$o";; esac; done; }`,
 		bridge,
 	}, "; ")
 }

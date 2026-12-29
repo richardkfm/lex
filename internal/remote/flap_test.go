@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,6 +37,37 @@ func TestLinkFlaps(t *testing.T) {
 	// At 0, at once, and after 1 s; the next after 2 s more.
 	if n := strings.Count(string(b), "run"); n < 2 || n > 4 {
 		t.Errorf("%d tries in 2.5 s", n)
+	}
+}
+
+// TestLinkWakes: a computer that slept as a link waited to try again, which
+// stops the timers, has it try as it wakes, and soon again while the network
+// is not back yet, rather than after the long wait from before.
+func TestLinkWakes(t *testing.T) {
+	sshScript(t, "echo 'Network is unreachable' >&2\nexit 255\n")
+	var slept atomic.Int64
+	was := wallClock
+	wallClock = func() time.Time { return was().Add(time.Duration(slept.Load())) }
+	defer func() { wallClock = was }()
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	waits := func() time.Duration { return time.Until(sts.waitFor(t, Waiting).RetryAt).Round(time.Second) }
+	for want := minWait; want <= 16*time.Second; want *= 2 {
+		if got := waits(); got != want {
+			t.Fatalf("it waits %v, want %v", got, want)
+		}
+		if want < 16*time.Second {
+			l.Retry()
+		}
+	}
+	start := time.Now()
+	slept.Store(int64(3 * time.Hour))
+	if got := waits(); got != minWait || time.Since(start) > 10*time.Second {
+		t.Errorf("after %v it waits %v, want %v", time.Since(start), got, minWait)
 	}
 }
 

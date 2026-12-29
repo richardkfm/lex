@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -337,6 +338,56 @@ func testLink(t *testing.T, m *machine) {
 	mark = out.len()
 	s.Write([]byte("echo sti''ll here\n"))
 	out.waitFor(t, mark, "still here")
+}
+
+// Putting the server on a machine starts no program for each process that
+// runs there: on a busy machine with many, that took seconds for each
+// server of another build.
+func TestInstallManyProcesses(t *testing.T) {
+	m := newMachine(t)
+	const processes = 60
+	sleep := exec.Command("sh", "-c", fmt.Sprintf("for i in $(seq %d); do sleep 600 & done; echo; exec cat", processes))
+	in, _ := sleep.StdinPipe()
+	out, _ := sleep.StdoutPipe()
+	sleep.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		in.Close()
+		syscall.Kill(-sleep.Process.Pid, syscall.SIGKILL)
+		sleep.Wait()
+	}()
+	out.Read(make([]byte, 1))
+
+	old := filepath.Join(m.home, ".local", "share", "lex", "server", "0000000000000000")
+	os.MkdirAll(old, 0o755)
+	// The programs the script starts, each of which notes that it ran.
+	bin, ran := t.TempDir(), filepath.Join(m.home, "ran")
+	for _, name := range []string{"uname", "tr", "mkdir", "mktemp", "head", "gzip", "tar", "mv", "rm", "ls", "readlink", "cat", "grep", "find"} {
+		if path, err := exec.LookPath(name); err == nil {
+			os.WriteFile(filepath.Join(bin, name), fmt.Appendf(nil, "#!/bin/sh\necho %s >>%s\nexec %s \"$@\"\n", name, ran, path), 0o755)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	l, err := New("test-host", Options{Servers: servers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Shutdown()
+	c.Close()
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unused build is still there: %v", err)
+	}
+	b, _ := os.ReadFile(ran)
+	if n := strings.Count(string(b), "\n"); n == 0 || n >= processes {
+		t.Errorf("the install started %d programs, beside %d processes", n, processes)
+	}
 }
 
 // A link that cannot log in stops, until told to try again.

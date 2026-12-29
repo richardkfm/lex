@@ -309,7 +309,8 @@ func (c *Client) redial() net.Conn {
 			return nil
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, 5*time.Second)
+		// Soon again: a link that had to log in is up without a word.
+		wait = min(wait*2, time.Second)
 	}
 }
 
