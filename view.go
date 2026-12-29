@@ -878,12 +878,13 @@ func (a *App) errorBanner() {
 	})
 }
 
-// banner shows a row over the panes, at the window's lower edge.
+// banner shows a row over the panes, at the window's lower edge. Its
+// buttons leave the keyboard focus to the pane that has it.
 func (a *App) banner(row func()) {
 	ui.Overlay(func() {
 		ui.Row().Style(s.Position(s.Absolute), s.Bottom(18), s.Left(0), s.Right(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
 			ui.Row().Style(s.Gap(10), s.Padding(8, 10, 8, 14), s.Radius(cardR), s.Align(s.Center), s.BorderWidth(1),
-				a.panelFace(8, 24, 0)).Children(row)
+				a.panelFace(8, 24, 0)).KeepFocus().Children(row)
 		})
 	})
 }

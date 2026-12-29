@@ -73,12 +73,13 @@ func (a *App) hostChip() {
 		})
 	})
 	ui.PopoverBase(chip, a.hostOpen, func(panel ui.Element) {
-		panel.Style(s.Margin(8, 0, 0, 0), s.Width(300), s.Padding(14), s.Radius(8), s.Gap(12), s.BorderWidth(1),
+		panel.Style(s.Margin(8, 0, 0, 0), s.Width(300), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip),
 			a.panelFace(12, 32, 0))
 		name := ui.Untrack(func() string { n, _, _ := host(); return n })
 		glyph := ui.Untrack(func() string { _, _, g := host(); return g })
-		a.hostPanel(name, glyph)
+		popoverScroll(12, func() { a.hostPanel(name, glyph) })
 	})
+	a.onPopoverClose(a.hostOpen, func() {})
 }
 
 // hostPanel tells of the machine and of the session server, as they are

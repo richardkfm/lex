@@ -18,7 +18,6 @@ import (
 // and is kept in settings.json.
 func (a *App) settingsButton() {
 	a.init()
-	c := ui.Current()
 	gear := a.iconButton("configure", "Settings", 30, 16).Tooltip(tip("Settings", &cmdSettings))
 	gear.Style(s.Dynamic(func() s.Attr {
 		if a.settingsOpen.Get() {
@@ -29,16 +28,29 @@ func (a *App) settingsButton() {
 	gear.OnClick(func() { a.settingsOpen.Set(!a.settingsOpen.Peek()) })
 	ui.PopoverBase(gear, a.settingsOpen, func(panel ui.Element) {
 		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), a.panelFace(12, 32, 0)).Role(ui.RoleDialog).Label("Settings")
-		// The panel scrolls in a window too low for all of it.
-		ui.ScrollView().Style(s.Padding(14), s.Gap(14), s.MaxHeight(func() s.Length {
-			return s.Px(max(c.Size().Get().Height-titleH-24, 200))
-		})).Children(a.settingsPanel)
+		popoverScroll(14, a.settingsPanel)
 	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 8})
-	// The focus goes back to the pane the panel took it from.
-	ui.Watch(a.settingsOpen.Get, func(open, was bool) {
+	a.onPopoverClose(a.settingsOpen, func() {
+		a.fontOpen = ""
+		a.machineDraft = nil
+	})
+}
+
+// popoverScroll holds what a popover of the title bar shows, and scrolls in
+// a window too low for all of it.
+func popoverScroll(gap float32, content func()) {
+	c := ui.Current()
+	ui.ScrollView().Style(s.Padding(14), s.Gap(gap), s.MaxHeight(func() s.Length {
+		return s.Px(max(c.Size().Get().Height-titleH-24, 200))
+	})).Children(content)
+}
+
+// onPopoverClose runs fn as a popover closes, and gives the focus back to
+// the pane the popover took it from.
+func (a *App) onPopoverClose(open *ui.Signal[bool], fn func()) {
+	ui.Watch(open.Get, func(open, was bool) {
 		if was && !open {
-			a.fontOpen = ""
-			a.machineDraft = nil
+			fn()
 			if t := a.tab(); t != nil {
 				a.focusReq = t.Focus
 			}

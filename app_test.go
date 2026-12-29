@@ -459,6 +459,48 @@ func TestTerminalTakesFocus(t *testing.T) {
 	}
 }
 
+// TestHostPopover checks that the host's popover shows all it holds in a
+// low window, by scrolling, and that the pane has the focus after it, and
+// after a banner's button: what was typed then went nowhere.
+func TestHostPopover(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.hello.Host = rex.HostInfo{Name: "here", Model: "Model", Chip: "Chip", Memory: 1 << 30, OS: "System", User: "me"}
+	tt.SetFocused(true)
+	p := a.tab().Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	if err := tt.Focus("Terminal"); err != nil {
+		t.Fatal(err)
+	}
+	clicker(t, tt)("Host here")
+	if !a.hostOpen.Peek() {
+		t.Fatal("the chip did not open the popover")
+	}
+	const last = "Sessions live in the server: quit Lex and they keep running, and come back as they were when it opens again."
+	whole, _ := tt.Find(last)
+	tt.Resize(560, 340)
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 150, Y: 200}, 0, 2000)
+	tt.Advance(time.Second)
+	if r, _ := tt.Find(last); whole.H == 0 || r.H < whole.H || r.Y+r.H > 340 {
+		t.Errorf("the popover's end shows at %v in a window 340 high, and is %v high", r, whole.H)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.hostOpen.Peek() || !tt.Focused("Terminal") {
+		t.Errorf("after Escape the popover is open: %v; the terminal has the focus: %v", a.hostOpen.Peek(), tt.Focused("Terminal"))
+	}
+
+	// A banner's button leaves it the focus.
+	a.err = "went wrong"
+	a.touch()
+	tt.Resize(1000, 620)
+	tt.Frame()
+	clicker(t, tt)("Dismiss")
+	if a.err != "" || !tt.Focused("Terminal") {
+		t.Errorf("after Dismiss the banner says %q; the terminal has the focus: %v", a.err, tt.Focused("Terminal"))
+	}
+}
+
 func containsText(texts []string, s string) bool {
 	for _, t := range texts {
 		if strings.Contains(t, s) {
