@@ -44,7 +44,7 @@ func TestLinkFlaps(t *testing.T) {
 func TestStopLeftover(t *testing.T) {
 	sshScript(t, "sleep 30 &\necho $! > pid\necho lex-ok\nexec sleep 30\n")
 	l := &Link{host: "host"}
-	p, err := l.start("true", nil)
+	p, err := l.start("true")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +74,45 @@ func TestLinkJunk(t *testing.T) {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Error("Close waits")
+	}
+}
+
+// TestLinkEndlessLine: a login that prints without ever ending the line
+// fails as soon as it printed too much, rather than be read without end.
+func TestLinkEndlessLine(t *testing.T) {
+	sshScript(t, "head -c 1000000 /dev/zero | tr '\\0' x\nexec sleep 30\n")
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if st := sts.waitFor(t, Waiting); !strings.Contains(st.Err.Error(), "too much") {
+		t.Errorf("%v", st.Err)
+	}
+}
+
+// TestLinkAsksLate: a question that comes once its ssh ended, and the try
+// with it, is declined: it leaves the link stopped.
+func TestLinkAsksLate(t *testing.T) {
+	dir := sshScript(t, "(sleep 0.5; \"$SSH_ASKPASS\" \"me@host's password: \"; echo $? > asked) >/dev/null 2>&1 &\n"+
+		"echo 'Permission denied' >&2\nexit 255\n")
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, Ask: true, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	sts.waitFor(t, Stopped)
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "asked")); len(b) > 0 {
+			break
+		}
+		if st := l.Status(); st.State != Stopped {
+			t.Fatalf("the link is %v", st.State)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "asked")); string(b) != "1\n" {
+		t.Errorf("askpass exited with %q, want 1", b)
 	}
 }

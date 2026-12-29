@@ -167,11 +167,7 @@ func (l *Link) installed() int {
 }
 
 // statuses collects a link's statuses.
-type statuses struct {
-	mu   sync.Mutex
-	list []Status
-	ch   chan Status
-}
+type statuses struct{ ch chan Status }
 
 func newStatuses() *statuses { return &statuses{ch: make(chan Status, 100)} }
 

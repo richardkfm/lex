@@ -25,7 +25,9 @@ func EnsureKey(path, comment string) (string, error) {
 		return "", err
 	}
 	os.Remove(path) // a private key without its public one: make both anew
-	out, err := exec.Command(keygenPath(), "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path).CombinedOutput()
+	cmd := exec.Command(keygenPath(), "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path)
+	cmd.SysProcAttr = hidden()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("ssh-keygen: %v: %s", err, strings.TrimSpace(string(out)))
 	}

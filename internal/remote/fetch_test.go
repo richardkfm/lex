@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lex/internal/rex"
 )
@@ -133,6 +134,33 @@ func TestLinkFetchFails(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id)); err == nil {
 			t.Errorf("%s: installed", tc.path)
 		}
+	}
+}
+
+// Closing a link does not wait for a download that hangs.
+func TestLinkCloseFetching(t *testing.T) {
+	got, end := make(chan struct{}, 1), make(chan struct{})
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- struct{}{}
+		<-end
+	}))
+	defer hs.Close()
+	defer close(end)
+	newMachine(t)
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: fetchedServers(t, hs.URL, nil, "0123456789abcdef"), OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sts.waitFor(t, Stopped)
+	l.Download()
+	<-got
+	closed := make(chan struct{})
+	go func() { l.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Error("Close waits")
 	}
 }
 

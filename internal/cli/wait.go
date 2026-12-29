@@ -5,10 +5,10 @@ package cli
 // while no window is open and the user's computer is off.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -165,27 +165,24 @@ func cliWait(c *rex.Client, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if rest[0] == "." || sid == self() {
+	if sid == self() {
 		return errors.New("this pane runs the wait itself: name another")
 	}
 	begun := time.Now()
 	var in rex.SessionInfo
 	var res result
-	for over := false; !over; {
+	for {
 		sessions, err := c.List()
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, s := range sessions {
-			if s.ID == sid {
-				in, found = s, true
-			}
-		}
-		if !found {
+		i := slices.IndexFunc(sessions, func(s rex.SessionInfo) bool { return s.ID == sid })
+		if i < 0 {
 			res = result{"failed", exitFailed, "the pane was closed"}
 			break
 		}
+		in = sessions[i]
+		var over bool
 		if res, over = w.look(in, time.Now()); over {
 			break
 		}
@@ -196,9 +193,7 @@ func cliWait(c *rex.Client, args []string, out io.Writer) error {
 		time.Sleep(waitPoll)
 	}
 	if flags["json"] != "" {
-		e := json.NewEncoder(out)
-		e.SetIndent("", "  ")
-		err = e.Encode(struct {
+		err = writeJSON(out, struct {
 			result
 			Message string          `json:"message,omitempty"`
 			Pane    rex.SessionInfo `json:"pane"`

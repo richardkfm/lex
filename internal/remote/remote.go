@@ -109,7 +109,7 @@ type Options struct {
 	// AuthorizeKey put on the machine.
 	Identity string
 	// OnStatus, when set, is called as the link's status changes, from
-	// the link's goroutine.
+	// the link's goroutines, one change after the other.
 	OnStatus func(Status)
 }
 
@@ -140,6 +140,9 @@ var ErrClosed = errors.New("remote: the link is closed")
 type Link struct {
 	host string
 	o    Options
+
+	// telling has the app told of the status's changes in their order.
+	telling sync.Mutex
 
 	mu      sync.Mutex
 	bundles map[string]*bundle
@@ -193,9 +196,6 @@ func checkHost(host string) error {
 	}
 	return nil
 }
-
-// Host returns the destination the link connects to.
-func (l *Link) Host() string { return l.host }
 
 // Status returns where the link is.
 func (l *Link) Status() Status {
@@ -344,20 +344,24 @@ func (l *Link) Close() error {
 
 // set changes the status and wakes who waits for it.
 func (l *Link) set(st Status, s *mux.Session, cmd *process) {
-	l.mu.Lock()
-	l.status, l.sess, l.cmd = st, s, cmd
-	close(l.changed)
-	l.changed = make(chan struct{})
-	l.mu.Unlock()
-	if l.o.OnStatus != nil {
-		l.o.OnStatus(st)
-	}
+	l.change(func() bool {
+		l.status, l.sess, l.cmd = st, s, cmd
+		return true
+	})
 }
 
-// notify changes the status while a try runs.
-func (l *Link) notify(st Status) {
+// change has f change the status, with l.mu held, and tells of it when f
+// says that it did. What f decides on is the status that it changes: a
+// question that ends as its try does puts no older status over the try's.
+func (l *Link) change(f func() bool) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
-	l.status = st
+	if !f() {
+		l.mu.Unlock()
+		return
+	}
+	st := l.status
 	close(l.changed)
 	l.changed = make(chan struct{})
 	l.mu.Unlock()

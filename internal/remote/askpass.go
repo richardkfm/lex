@@ -157,7 +157,7 @@ func (l *Link) askEnv() ([]string, error) {
 		}
 		b := make([]byte, 16)
 		rand.Read(b)
-		l.ask = &asker{ln: ln, token: hex.EncodeToString(b)}
+		l.ask = &asker{ln: ln, token: hex.EncodeToString(b), answered: map[string]bool{}}
 		go l.serveAsk(ln)
 	}
 	exe := l.o.Askpass
@@ -214,47 +214,46 @@ func (l *Link) answer(c net.Conn) {
 func (l *Link) ask1(prompt string) askReply {
 	q := &Question{Prompt: prompt, Kind: kindOf(prompt)}
 	reply := make(chan askReply, 1)
-	l.mu.Lock()
-	a := l.ask
-	q.Again = a.answered[prompt]
-	if a.reply != nil {
-		a.reply <- askReply{} // one question at a time: the one before is dropped
+	var a *asker
+	l.change(func() bool {
+		if !l.tryAsks {
+			return false // the try of the ssh that asks is over
+		}
+		a = l.ask
+		q.Again = a.answered[prompt]
+		if a.reply != nil {
+			a.reply <- askReply{} // one question at a time: the one before is dropped
+		}
+		a.nextID++
+		q.ID = a.nextID
+		a.pending, a.reply = q, reply
+		a.asked = true
+		l.status.State, l.status.Question = Asking, q
+		return true
+	})
+	if a == nil {
+		return askReply{}
 	}
-	a.nextID++
-	q.ID = a.nextID
-	a.pending, a.reply = q, reply
-	a.asked = true
-	st := l.status
-	st.State, st.Question = Asking, q
-	l.mu.Unlock()
-	l.notify(st)
 
 	var r askReply
 	select {
 	case r = <-reply:
 	case <-l.done:
 	}
-	l.mu.Lock()
-	if a.pending == q {
-		a.pending, a.reply = nil, nil
-	}
-	if r.OK {
-		if a.answered == nil {
-			a.answered = map[string]bool{}
+	l.change(func() bool {
+		if a.pending == q {
+			a.pending, a.reply = nil, nil
 		}
-		a.answered[prompt] = true
-	}
-	if r.OK && q.isPassword() {
-		a.password = true
-	}
-	st = l.status
-	if st.State == Asking && st.Question == q {
-		st.State, st.Question = Connecting, nil
-		l.mu.Unlock()
-		l.notify(st)
-	} else {
-		l.mu.Unlock()
-	}
+		if r.OK {
+			a.answered[prompt] = true
+			a.password = a.password || q.isPassword()
+		}
+		if l.status.Question != q {
+			return false
+		}
+		l.status.State, l.status.Question = Connecting, nil
+		return true
+	})
 	return r
 }
 
@@ -281,10 +280,12 @@ func (l *Link) asking() bool {
 	return l.ask != nil && l.ask.pending != nil
 }
 
-// endTry forgets what the try asked, and returns it.
+// endTry forgets what the try asked, and returns it. It takes no more
+// questions, as of an askpass program that outlives its ssh.
 func (l *Link) endTry() (asked, password bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.tryAsks = false
 	a := l.ask
 	if a == nil {
 		return false, false

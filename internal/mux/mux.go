@@ -123,7 +123,8 @@ func (s *Session) fail(err error) {
 	s.closeOnce.Do(func() {
 		s.err = err
 		close(s.done)
-		s.conn.Close()
+		// The streams end first: closing the connection may take a while,
+		// as it does for an ssh that hangs.
 		s.mu.Lock()
 		all := make([]*Stream, 0, len(s.streams))
 		for _, st := range s.streams {
@@ -136,6 +137,7 @@ func (s *Session) fail(err error) {
 			st.cond.Broadcast()
 			st.mu.Unlock()
 		}
+		s.conn.Close()
 	})
 }
 
@@ -252,6 +254,7 @@ func (s *Session) writeCtl() {
 func (s *Session) read() {
 	r := bufio.NewReaderSize(s.conn, 64<<10)
 	var hdr [headerSize]byte
+	buf := make([]byte, maxPayload) // each payload is copied where it goes
 	for {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
 			s.fail(err)
@@ -262,7 +265,7 @@ func (s *Session) read() {
 			s.fail(errProtocol)
 			return
 		}
-		p := make([]byte, n)
+		p := buf[:n]
 		if _, err := io.ReadFull(r, p); err != nil {
 			s.fail(err)
 			return
@@ -275,6 +278,10 @@ func (s *Session) read() {
 				continue
 			}
 			s.mu.Lock()
+			if s.Err() != nil {
+				s.mu.Unlock()
+				return // nothing would end the stream any more
+			}
 			_, taken := s.streams[id]
 			st := newStream(s, id, string(p))
 			if !taken {

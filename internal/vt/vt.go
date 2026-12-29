@@ -476,8 +476,9 @@ func (t *Terminal) format(opts formatterOptions) []byte {
 	if !ok(call(fnFormatterFormatAlloc, f, 0, uintptr(unsafe.Pointer(&p)), uintptr(unsafe.Pointer(&n)))) {
 		return nil
 	}
-	b := []byte(goString(p, n))
+	b := []byte{}
 	if p != 0 {
+		b = append(b, unsafe.Slice((*byte)(mem(p)), n)...)
 		call(fnFree, 0, p, n)
 	}
 	return b
