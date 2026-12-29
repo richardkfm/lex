@@ -131,15 +131,19 @@ func (a *App) retryHost(name string) {
 	}
 }
 
-// tickUntil redraws every second until t, for the seconds a waiting
-// host's panes count down.
-func (a *App) tickUntil(t time.Time) {
-	if a.ctx == nil || !time.Now().Before(t) {
+// countDown redraws every second until a waiting host's link tries again,
+// for the seconds its panes count down.
+func (a *App) countDown(hc *hostConn) {
+	at := hc.status.RetryAt
+	if a.ctx == nil || !time.Now().Before(at) {
 		return
 	}
 	a.ctx.After(time.Second, func() {
+		if a.hosts[hc.name] != hc || hc.status.State != remote.Waiting || !hc.status.RetryAt.Equal(at) {
+			return // it waits no more, or for another try
+		}
 		a.touch()
-		a.tickUntil(t)
+		a.countDown(hc)
 	})
 }
 
@@ -358,5 +362,17 @@ func (a *App) remotePanel(name string) {
 			a.hostOpen.Set(false)
 			a.disconnectHost(name)
 		}))
+	})
+}
+
+// hostRow is a line of a host's popover on something Lex has there: what
+// it is, how it stands, and the buttons for it.
+func (a *App) hostRow(title string, state func() string, buttons func()) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(600), a.textColor())
+			ui.Text(state).Style(s.FontSize(11.5), s.LineHeight(1.35), a.faintColor())
+		})
+		buttons()
 	})
 }

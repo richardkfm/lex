@@ -56,18 +56,18 @@ const animStill = 12.0
 var animEpoch = time.Now()
 
 // animPalette are the colors of the window's theme an animation may paint
-// with: its window's and panes' faces, its text, its accent and second
+// with: its window's face, its text, its accent and second
 // color, and its terminals' sixteen; and whether the places take them
 // (animcolors.go).
 type animPalette struct {
-	id                             string
-	bg, card, text, accent, second rgb
-	ansi                           [16]rgb
-	dark, themed                   bool
+	id                       string
+	bg, text, accent, second rgb
+	ansi                     [16]rgb
+	dark, themed             bool
 }
 
 func paletteOf(t *theme) animPalette {
-	p := animPalette{id: t.id, bg: hexRGB(t.bg), card: hexRGB(t.card), text: hexRGB(t.text), accent: hexRGB(t.accent),
+	p := animPalette{id: t.id, bg: hexRGB(t.bg), text: hexRGB(t.text), accent: hexRGB(t.accent),
 		second: hexRGB(t.second), dark: t.dark}
 	for i, c := range t.pal {
 		p.ansi[i] = hexRGB(c)
@@ -318,15 +318,15 @@ func (g *grid) text(col, row float64, s string, c rgb) float64 {
 // cellOf returns the cell of the design over the pixel at (x, y).
 func cellOf(x, y float64) (float64, float64) { return math.Floor(x / 2), math.Floor(y / 4) }
 
-// stars puts stars over the cells above sky(x), x a pixel: dots, a few
+// stars puts stars over the cells above sky, in pixels: dots, a few
 // crosses and sparkles, each twinkling at its pace, and a few fainter
 // between them.
-func (g *grid) stars(t, density float64, seed int, sky func(x float64) float64, dim, bright rgb) {
+func (g *grid) stars(t, density float64, seed int, sky float64, dim, bright rgb) {
 	for row := range g.rows {
 		for col := range g.cols {
 			c, r := col-g.ox/2, row-g.oy/4
 			h := hash(c, r, seed)
-			if h > density || float64(r*4+3) >= sky(float64(c*2)) {
+			if h > density || float64(r*4+3) >= sky {
 				continue
 			}
 			b := 0.55 + 0.45*math.Sin(t*(0.8+2*hash(c, r, seed+1))+6.3*hash(c, r, seed+2))
@@ -343,7 +343,7 @@ func (g *grid) stars(t, density float64, seed int, sky func(x float64) float64, 
 	for k := range int(40 * g.area()) {
 		x := math.Floor(g.x0 + g.wd()*hash(k, 1, seed+9))
 		y := math.Floor(g.y0 + (32-g.y0)*hash(k, 2, seed+9))
-		if y < sky(x)-2 {
+		if y < sky-2 {
 			g.mix(x, y, bright, 0.25+0.3*math.Sin(t*1.3+float64(k)))
 		}
 	}
@@ -466,10 +466,11 @@ func (a *App) drawAnimation(p *ui.Painter, r ui.Rect, pn *Pane, th *theme) {
 	if !p.Preferences().ReduceMotion {
 		// The window's clock, a tester's too, may start before the
 		// epoch: the epoch is then its first frame.
-		if now := p.Now(); now.Before(animEpoch) {
+		now := p.Now()
+		if now.Before(animEpoch) {
 			animEpoch = now
 		}
-		t = p.Now().Sub(animEpoch).Seconds()
+		t = now.Sub(animEpoch).Seconds()
 		p.AnimationFrameRate(float32(an.fps))
 	}
 	if pn.player == nil {

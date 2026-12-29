@@ -167,13 +167,17 @@ func kindTint(k *colors, kind string) tint {
 	if kind == "" || !prefs.tintOn(kind) {
 		return tint{}
 	}
-	t := tint{on: true, col: tintColor(k, kind)}
+	chip := ""
 	for _, tk := range tintKinds {
 		if tk.id == kind {
-			t.chip = tk.chip
+			chip = tk.chip
 		}
 	}
+	return newTint(tintColor(k, kind), chip)
+}
+
+// newTint is a tint of a color and a word, as strong as the settings ask.
+func newTint(col style.Color, chip string) tint {
 	s := prefs.paneTintStrength()
-	t.header, t.wash = s != "rim", s == "wash"
-	return t
+	return tint{on: true, col: col, chip: chip, header: s != "rim", wash: s == "wash"}
 }

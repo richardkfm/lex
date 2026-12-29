@@ -80,10 +80,7 @@ func hostTint(k *colors, host string) (t tint, ok bool) {
 	if prefs.NoPaneTints || m.Color == "" && !prefs.tintOn("remote") {
 		return tint{}, true
 	}
-	t = tint{on: true, col: machineColor(k, m.Color), chip: hostLabel(host)}
-	strength := prefs.paneTintStrength()
-	t.header, t.wash = strength != "rim", strength == "wash"
-	return t, true
+	return newTint(machineColor(k, m.Color), hostLabel(host)), true
 }
 
 // openMachines opens a tab on each machine to open at launch that no

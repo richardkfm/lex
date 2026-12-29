@@ -64,7 +64,7 @@ func drawDuneSea(g *grid, t float64, pal animPalette) {
 		horizon     = ink("#f6a879")
 	)
 	g.sky(hz+4, night, dusk, ink("#6a2c5a"), ink("#c4566a"), ink("#f08f63"), ink("#ffd08a"))
-	g.stars(t, 0.07, 5, func(float64) float64 { return 18 }, ink("#3a2f62"), ink("#f2e9ff"))
+	g.stars(t, 0.07, 5, 18, ink("#3a2f62"), ink("#f2e9ff"))
 	g.glow(104, 9, 9, ink("#9a90c8"), 0.3)
 	g.disc(104, 9, 3.6, ink("#f6efd6"), 1)
 	g.disc(105.6, 8.2, 3.3, mixRGB(dusk, night, 0.5), 1)
@@ -165,7 +165,7 @@ func drawNeonGrid(g *grid, t float64, pal animPalette) {
 		lit               = [4]rgb{cyan, ink("#ff4fd8"), amber, ink("#c8c0ff")}
 	)
 	g.sky(street, ink("#04040f"), ink("#0a0920"), ink("#1a0f33"), ink("#2e1240"))
-	g.stars(t, 0.03, 15, func(float64) float64 { return 12 }, ink("#231d45"), ink("#9f96d9"))
+	g.stars(t, 0.03, 15, 12, ink("#231d45"), ink("#9f96d9"))
 	for y := max(30, g.y0); y < street; y++ {
 		for x := g.x0; x < g.x1; x++ {
 			g.mix(x, y, mixRGB(pink, cyan, noise(x/30, t*0.1, 3)), 0.12*(y-30)/22)
@@ -332,7 +332,7 @@ func drawGardenCity(g *grid, t float64, pal animPalette) {
 		sunlit             = ink("#ffe08a")
 	)
 	g.sky(canal, ink("#0a2231"), ink("#103d4a"), ink("#1d6668"), ink("#5b9c86"), haze, ink("#ffd58a"))
-	g.stars(t, 0.06, 131, func(float64) float64 { return 14 }, ink("#1a4a58"), ink("#d8fff6"))
+	g.stars(t, 0.06, 131, 14, ink("#1a4a58"), ink("#d8fff6"))
 
 	// The sun, low behind the towers, its rays through the haze.
 	g.glow(sx, sy, 46, ink("#ffbf6a"), 0.5)
@@ -784,7 +784,7 @@ func drawAurora(g *grid, t float64, pal animPalette) {
 	ink := pal.inks(auroraRoles)
 	const lake = 50.0
 	g.sky(lake, ink("#02040c"), ink("#061028"), ink("#0b1a3a"), ink("#12284c"))
-	g.stars(t, 0.08, 91, func(float64) float64 { return 40 }, ink("#24345e"), ink("#e8f0ff"))
+	g.stars(t, 0.08, 91, 40, ink("#24345e"), ink("#e8f0ff"))
 	if ms := wrap(t, 12); ms < 0.7 {
 		n := int(math.Floor(t / 12))
 		x0, y0 := g.x0+20+(g.wd()-48)*hash(n, 1, 92), 3+6*hash(n, 2, 92)
@@ -1184,39 +1184,37 @@ var buildPatches = []buildPatch{
 			{31, '+', "if cup.Temp < 60 { cup.Reheat() }"}}},
 }
 
-// buildEntry is a line of the night build's log: what it is, when it
-// shows, and for one typed, when it starts to be and how fast.
+// buildEntry is a line of the night build's log: what it is, and when it
+// shows, or for a line of code added, starts to be typed.
 type buildEntry struct {
-	kind    string // file, code, test, out, commit or blank
-	at, dur float64
-	typed   bool
-	typeAt  float64
-	diff    buildDiff
-	patch   int
+	kind  string // file, code, test, out, commit or blank
+	at    float64
+	diff  buildDiff
+	patch int
 }
+
+// buildTestFor is how many seconds a patch's test runs.
+const buildTestFor = 1.4
 
 // buildLog lays the patches out in time, and returns the log and how long
 // it runs before it starts again.
 func buildLog() ([]buildEntry, float64) {
-	const testFor = 1.4
 	var log []buildEntry
 	t := 0.0
 	for pi, p := range buildPatches {
 		log = append(log, buildEntry{kind: "file", at: t, patch: pi})
 		t += 0.5
 		for _, d := range p.diff {
-			e := buildEntry{kind: "code", at: t, diff: d, patch: pi}
+			log = append(log, buildEntry{kind: "code", at: t, diff: d, patch: pi})
 			if d.sign == '+' {
-				e.typed, e.typeAt = true, t
 				t += float64(len(d.code))/buildCPS + 0.15
 			} else {
 				t += 0.25
 			}
-			log = append(log, e)
 		}
 		t += 0.3
-		log = append(log, buildEntry{kind: "test", at: t, dur: testFor, patch: pi})
-		t += testFor
+		log = append(log, buildEntry{kind: "test", at: t, patch: pi})
+		t += buildTestFor
 		log = append(log, buildEntry{kind: "out", at: t, patch: pi})
 		t += 0.5
 		log = append(log, buildEntry{kind: "commit", at: t, patch: pi})
@@ -1338,15 +1336,15 @@ func drawNightBuild(g *grid, t float64, pal animPalette) {
 			}
 			band(row, bg)
 			code := buildCode(d.code, text, dim, accent, str)
-			if l.e.typed && l.at < l.e.typeAt+float64(len(d.code))/buildCPS {
-				n := max(0, int(math.Floor((l.at-l.e.typeAt)*buildCPS)))
+			if d.sign == '+' && l.at < l.e.at+float64(len(d.code))/buildCPS {
+				n := max(0, int(math.Floor((l.at-l.e.at)*buildCPS)))
 				code = cutSpans(code, n)
 				cursor, typing = [2]float64{col0 + 9 + float64(n), row}, true
 			}
 			spans = append([]buildSpan{{fmt.Sprintf("  %3d ", d.n), dim}, {string(d.sign) + " ", sign}}, code...)
 		case "test":
 			spans = []buildSpan{{"  $ ", accent}, {p.test, text}}
-			if l.at < l.e.at+l.e.dur {
+			if l.at < l.e.at+buildTestFor {
 				// A spinner after the command while the test runs.
 				head := math.Mod(math.Floor(l.at*12), 8)
 				cx, cy := (col0+5+float64(len(p.test)))*2, row*4+2

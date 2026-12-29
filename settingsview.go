@@ -88,10 +88,10 @@ func (a *App) settingsPanel() {
 		case "machines":
 			a.machineSettings()
 			a.toggleRow("Update servers on other machines", "Without asking first. Their sessions go on either way.",
-				func() bool { return prefs.UpdateServers }, func() { a.changeSettings(func(s *settings) { s.UpdateServers = !s.UpdateServers }) })
+				func() bool { return prefs.UpdateServers }, func() { a.changeLook(func(s *settings) { s.UpdateServers = !s.UpdateServers }) })
 		case "general":
 			a.toggleRow("Notifications", "When an agent needs you or a long command finishes, out of sight",
-				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
+				func() bool { return !prefs.NoNotify }, func() { a.changeLook(func(s *settings) { s.NoNotify = !s.NoNotify }) })
 			a.separator()
 			a.agentSettings()
 			a.separator()
@@ -111,42 +111,31 @@ func (a *App) settingsPanel() {
 // agentSettings draws the switches of the skills and of
 // the Codex instructions, and why Lex could not install or remove one.
 func (a *App) agentSettings() {
+	guide := func(label, hint string, on *bool, g *agentGuide, failed *string) {
+		a.toggleRow(label, hint, func() bool { return *on }, func() {
+			a.changeLook(func(*settings) { *on = !*on })
+			g.switchTo(*on, func(msg string) { a.update(func() { *failed = msg }) })
+		})
+		ui.Show(func() bool { a.watch(); return *failed != "" }, func() {
+			ui.Text(func() string { a.watch(); return *failed }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
+		})
+	}
 	where := "~/.claude/skills/lex-panes"
 	if dir, err := rex.ClaudeSkillDir(); err == nil {
 		where = tildePath(dir)
 	}
-	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to work with the others through lex: send to one, open one, wait for it, as \"have Codex review this in a new pane\" asks. Lex installs it in "+where+", and removes it when off.",
-		func() bool { return prefs.AgentSkill }, func() {
-			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
-			claudeGuide.switchTo(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
-		})
-	a.agentGuideError(&a.skillErr)
-	a.toggleRow("Skill for other agents", "Teaches OpenCode, Gemini CLI, Copilot CLI and others the same, in ~/.agents/skills/lex-panes, which they share.",
-		func() bool { return prefs.SharedSkill }, func() {
-			a.changeSettings(func(s *settings) { s.SharedSkill = !s.SharedSkill })
-			sharedGuide.switchTo(prefs.SharedSkill, func(msg string) { a.update(func() { a.sharedErr = msg }) })
-		})
-	a.agentGuideError(&a.sharedErr)
+	guide("Claude Code skill", "Teaches Claude Code in your panes to work with the others through lex: send to one, open one, wait for it, as \"have Codex review this in a new pane\" asks. Lex installs it in "+where+", and removes it when off.",
+		&prefs.AgentSkill, claudeGuide, &a.skillErr)
+	guide("Skill for other agents", "Teaches OpenCode, Gemini CLI, Copilot CLI and others the same, in ~/.agents/skills/lex-panes, which they share.",
+		&prefs.SharedSkill, sharedGuide, &a.sharedErr)
 	agents := "~/.codex/AGENTS.md"
 	if path, err := rex.CodexAgentsPath(); err == nil {
 		agents = tildePath(path)
 	}
-	a.toggleRow("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",
-		func() bool { return prefs.CodexAgents }, func() {
-			a.changeSettings(func(s *settings) { s.CodexAgents = !s.CodexAgents })
-			codexGuide.switchTo(prefs.CodexAgents, func(msg string) { a.update(func() { a.codexErr = msg }) })
-		})
-	a.agentGuideError(&a.codexErr)
+	guide("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",
+		&prefs.CodexAgents, codexGuide, &a.codexErr)
 	a.toggleRow("Resume agents after a restart", "Without asking first. When off, each pane has a button for it.",
-		func() bool { return prefs.ResumeAgents }, func() { a.changeSettings(func(s *settings) { s.ResumeAgents = !s.ResumeAgents }) })
-}
-
-// agentGuideError shows why Lex could not install or remove a guide for
-// an agent, while it could not.
-func (a *App) agentGuideError(msg *string) {
-	ui.Show(func() bool { a.watch(); return *msg != "" }, func() {
-		ui.Text(func() string { a.watch(); return *msg }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
-	})
+		func() bool { return prefs.ResumeAgents }, func() { a.changeLook(func(s *settings) { s.ResumeAgents = !s.ResumeAgents }) })
 }
 
 // repoURL is where Lex's code, issues and releases are.

@@ -504,13 +504,13 @@ func fuzzy(s, q string) bool {
 	if strings.Contains(s, q) {
 		return true
 	}
-	i := 0
+	left := []rune(q)
 	for _, r := range s {
-		if i < len(q) && byte(r) == q[i] {
-			i++
+		if len(left) > 0 && r == left[0] {
+			left = left[1:]
 		}
 	}
-	return i == len(q)
+	return len(left) == 0
 }
 
 // palette draws the command palette, over the window.

@@ -370,7 +370,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					}
 				}
 				if p.loginFor != "" {
-					a.loggedIn(p.loginFor)
+					a.retryHost(p.loginFor) // its link tries again
 				}
 			})
 		},

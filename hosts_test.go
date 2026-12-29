@@ -1029,3 +1029,27 @@ func TestFindAsHostReboots(t *testing.T) {
 		t.Error("the bar does not open again")
 	}
 }
+
+// A host's countdown redraws the window while its link waits, and no
+// longer.
+func TestCountDownEnds(t *testing.T) {
+	a, tt := newTestApp(t)
+	hc := &hostConn{name: "box", status: remote.Status{State: remote.Waiting, RetryAt: time.Now().Add(time.Hour)}}
+	a.hosts = map[string]*hostConn{"box": hc}
+	counts := func() bool {
+		was := a.rev.Peek()
+		for range 3 {
+			tt.Advance(time.Second)
+		}
+		return a.rev.Peek() >= was+3
+	}
+	tt.Advance(3 * time.Second) // what the shell printed settles
+	a.countDown(hc)
+	if !counts() {
+		t.Error("a waiting host does not count down")
+	}
+	hc.status.State = remote.Online
+	if counts() {
+		t.Error("a host that is back counts on")
+	}
+}

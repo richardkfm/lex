@@ -150,8 +150,7 @@ func (a *App) tabItem(t *Tab) {
 		}
 		ui.DynamicOn(func() mark {
 			a.watch()
-			switch {
-			case hovered.Get() && len(a.tabs) > 1:
+			if hovered.Get() && len(a.tabs) > 1 {
 				return mark{1, false}
 			}
 			switch st := a.tabStatus(t); st {

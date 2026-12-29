@@ -166,9 +166,9 @@ func (a *App) saveNow() {
 	if err != nil {
 		return
 	}
-	done := make(chan struct{})
+	c, done := a.client, make(chan struct{})
 	go func() {
-		a.client.SetLayout(b)
+		c.SetLayout(b)
 		close(done)
 	}()
 	select {

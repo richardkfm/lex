@@ -219,6 +219,27 @@ func TestBackground(t *testing.T) {
 	if b := wait(); b.bmp == nil || b.w != 80 || b.h != 40 || b.err != "" {
 		t.Fatalf("the picture: %+v", b)
 	}
+	// None lets go of the picture, and choosing it again reads it anew.
+	t.Setenv("LEX_DIR", dir)
+	held := func() *bgSource {
+		a.bgMu.Lock()
+		defer a.bgMu.Unlock()
+		return a.bgSrc
+	}
+	a.setBackground("")
+	for i := 0; held() != nil; i++ {
+		if i == 200 {
+			t.Fatal("the picture is kept without a background")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.bg != nil || a.background() != nil {
+		t.Fatal("a background shows after None")
+	}
+	a.setBackground(path)
+	if b := wait(); b.bmp == nil || b.w != 80 {
+		t.Fatalf("the picture chosen again: %+v", b)
+	}
 	prefs.Background = filepath.Join(dir, "gone.png")
 	if b := wait(); b.bmp != nil || !strings.Contains(b.err, "gone.png") {
 		t.Fatalf("a picture that is not there: %+v", b)

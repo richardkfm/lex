@@ -845,13 +845,6 @@ func (a *App) loginHost(name string) {
 	a.showNewTab(a.tabWith(p, "", "Log in to "+name))
 }
 
-// loggedIn has a host's link try again, as its login pane ends.
-func (a *App) loggedIn(name string) {
-	if hc := a.hosts[name]; hc != nil && hc.link != nil {
-		hc.link.Retry()
-	}
-}
-
 // localDir is the directory a pane on this machine opens in: the focused
 // pane's, when it is on this machine, or the home directory.
 func (a *App) localDir() string {

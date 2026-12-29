@@ -90,14 +90,14 @@ func (a *App) backdropShown() *backdrop {
 // loadBackground reads and blurs the picture, off the main thread, and
 // gives it to the window unless the settings asked for another since.
 func (a *App) loadBackground(path string, blur int, key string, gen int64) {
-	src := a.backgroundSource(path)
-	b := &backdrop{path: path, w: src.w, h: src.h}
-	switch {
-	case src.err != nil:
-		b.err = src.err.Error()
-	case a.bgGen.Load() != gen:
+	src := a.backgroundSource(path, gen)
+	if a.bgGen.Load() != gen {
 		return
-	default:
+	}
+	b := &backdrop{path: path, w: src.w, h: src.h}
+	if src.err != nil {
+		b.err = src.err.Error()
+	} else {
 		img := src.img
 		if blur > 0 {
 			img = blurred(img, float64(blur))
@@ -112,10 +112,14 @@ func (a *App) loadBackground(path string, blur int, key string, gen int64) {
 }
 
 // backgroundSource returns the picture at path, decoded and shrunk, from
-// the last one read when it is the same.
-func (a *App) backgroundSource(path string) *bgSource {
+// the last one read when it is the same, or nil once the settings asked
+// for another than gen's.
+func (a *App) backgroundSource(path string, gen int64) *bgSource {
 	a.bgMu.Lock()
 	defer a.bgMu.Unlock()
+	if a.bgGen.Load() != gen {
+		return nil
+	}
 	if s := a.bgSrc; s != nil && s.path == path {
 		return s
 	}
@@ -282,6 +286,22 @@ func (a *App) setBackground(path string) {
 			s.CustomBackground = path
 		}
 	})
+	if path == "" {
+		a.dropBackground()
+	}
+}
+
+// dropBackground lets go of the picture last drawn, which can take tens of
+// megabytes: choosing it again reads it anew.
+func (a *App) dropBackground() {
+	a.bg, a.bgKey = nil, ""
+	a.bgGen.Add(1) // what is on its way comes for nothing
+	go func() {
+		// One being read holds the lock meanwhile.
+		a.bgMu.Lock()
+		a.bgSrc = nil
+		a.bgMu.Unlock()
+	}()
 }
 
 // backgroundFit is how the background fills the window: as the settings
