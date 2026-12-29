@@ -467,3 +467,25 @@ func containsText(texts []string, s string) bool {
 	}
 	return false
 }
+
+// Choosing a pane in the palette while another is zoomed shows it: Close
+// Pane is to end the one that shows.
+func TestPaletteUnhidesPane(t *testing.T) {
+	a, tt := newTestApp(t)
+	tab := a.tab()
+	left := tab.Focus
+	a.split(false)
+	right := tab.Focus
+	tab.Zoom = right
+	tt.Frame()
+	a.openPalette()
+	tt.Frame()
+	items := a.paletteItems()
+	if len(items) < 2 {
+		t.Fatalf("%d items", len(items))
+	}
+	items[0].run()
+	if tab.Focus != left || tab.Zoom != left {
+		t.Errorf("the focus is on the left pane: %v; it shows: %v", tab.Focus == left, tab.Zoom == left)
+	}
+}

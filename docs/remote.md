@@ -65,7 +65,8 @@ On this computer:
   without a code from an authenticator app.
 
 Lex runs ssh as you would, so `~/.ssh/config` applies: `User`, `Port`,
-`IdentityFile`, `ProxyJump` and the rest.
+`IdentityFile`, `ProxyJump` and the rest. Only a `RemoteCommand`, as to attach
+to tmux, does not run on Lex's own connection.
 
 ### Passwords and codes
 
@@ -205,7 +206,7 @@ Lex keeps everything under your home directory:
 | | |
 |---|---|
 | `~/.local/share/lex/server/<id>/` | the server: `lex-server`, about 4 MB, and `libghostty-vt.so`. Each build of Lex has its own `<id>`; as Lex installs one, it deletes the others that nothing runs from. |
-| `~/.local/state/lex/` | the server's socket, log and layout, which agents run (`resume.json`), `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
+| `~/.local/state/lex/` | the server's socket and log, where its panes are in the window (nothing of what runs on your computer or other machines), which agents run (`resume.json`), `bin/lex`, the `lex` command of its shells, and `uploads/`, the files you sent |
 | `~/.claude/skills/lex-panes/`, `~/.agents/skills/lex-panes/` | the skill for agents, only if you said yes to it; for Codex a marked part of `~/.codex/AGENTS.md` instead |
 
 The server starts with the first tab and ends on its own once it has had

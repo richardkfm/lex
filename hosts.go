@@ -59,6 +59,8 @@ type hostConn struct {
 	// next launch when Lex quits before.
 	kills []string
 	busy  int
+	// lastLayout is the layout the server was sent last, since it connected.
+	lastLayout string
 	// sids are the sessions the server had when asked last.
 	sids []string
 	// prompted tells that Lex had the link log in, asking the user, since
@@ -247,6 +249,7 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 		a.touch()
 		return
 	}
+	hc.lastLayout = ""
 	a.runWaiting(hc)
 	shown := map[string]bool{}
 	for _, t := range a.tabs {
@@ -303,6 +306,8 @@ func (a *App) hostBack(hc *hostConn) {
 			}
 			a.takeHello(hc, hello, err)
 			if hc.usable() {
+				hc.lastLayout = "" // it may be another server
+				a.saveDue = true
 				a.runWaiting(hc)
 			}
 		})
@@ -393,11 +398,14 @@ func (a *App) pollHost(hc *hostConn, c *rex.Client) {
 // remotePane makes a pane on a host, whose session it makes, or attaches
 // to sid's when the host still has it, once the host can be used.
 func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pane {
-	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, opened: opened, info: rex.SessionInfo{Dir: dir}}
+	p := &Pane{ID: a.id(), host: host, startDir: dir, pending: true, opened: opened, wants: sid, info: rex.SessionInfo{Dir: dir, Cols: cols, Rows: rows}}
 	a.whenHost(host, func(c *rex.Client) {
+		if p.closed {
+			return
+		}
 		hc := a.hosts[host]
 		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
-			p.SID, p.info, p.pending, p.home = sid, in, false, hc.hello.Host.Home
+			p.SID, p.wants, p.info, p.pending, p.home = sid, "", in, false, hc.hello.Host.Home
 			p.opened = in.Place != nil
 			a.attach(p, in.Cols, in.Rows)
 			a.changed()
@@ -460,7 +468,7 @@ func (a *App) createRemote(p *Pane, c *rex.Client, id, dir string, cols, rows in
 				a.touch()
 				return
 			}
-			p.SID, p.info, p.pending, p.home = info.ID, info, false, hc.hello.Host.Home
+			p.SID, p.wants, p.info, p.pending, p.home = info.ID, "", info, false, hc.hello.Host.Home
 			if p.info.Dir == "" {
 				p.info.Dir = dir
 			}
@@ -501,6 +509,9 @@ func (a *App) killLater(hc *hostConn, sids []string) {
 // is back.
 func (a *App) killSession(p *Pane) {
 	sid := p.SID
+	if sid == "" {
+		sid = p.wants // its host has yet to attach it
+	}
 	if sid == "" {
 		return
 	}
@@ -608,8 +619,12 @@ func (hc *hostConn) sessions(a *App) []string {
 	sids := slices.Clone(hc.sids)
 	for _, t := range a.tabs {
 		for _, p := range t.panes() {
-			if p.host == hc.name && p.SID != "" && !slices.Contains(sids, p.SID) {
-				sids = append(sids, p.SID)
+			sid := p.SID
+			if sid == "" {
+				sid = p.wants
+			}
+			if p.host == hc.name && sid != "" && !slices.Contains(sids, sid) {
+				sids = append(sids, sid)
 			}
 		}
 	}
@@ -860,7 +875,11 @@ func (a *App) loginHost(name string) {
 	if p := os.Getenv("LEX_SSH"); p != "" {
 		ssh = strings.Fields(p)[0]
 	}
-	info, err := a.client.Create(rex.CreateOptions{Command: []string{ssh, name, "true"}, Dir: a.localDir(), Cols: 80, Rows: 24})
+	cmd := []string{ssh}
+	if hc := a.hosts[name]; hc != nil && hc.link != nil {
+		cmd = append(cmd, hc.link.Options()...)
+	}
+	info, err := a.client.Create(rex.CreateOptions{Command: append(cmd, name, "true"), Dir: a.localDir(), Cols: 80, Rows: 24})
 	if err != nil {
 		log.Printf("logging in to %s: %v", name, err)
 		a.err = err.Error()

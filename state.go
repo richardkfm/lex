@@ -101,6 +101,10 @@ type Pane struct {
 	// restored tells that the session was made anew for a pane of a
 	// saved layout whose session was gone.
 	restored bool
+	// wants is the session a pane of a restored layout is to show, until its
+	// host has attached it or made another in its place: the layout keeps it,
+	// and closing the pane ends it.
+	wants string
 	// resumes is the session, gone, in whose place its session is made
 	// (resume.go).
 	resumes  string
@@ -888,8 +892,13 @@ func (a *App) snapshot() savedLayout {
 			if s.Dir == "" {
 				s.Dir = p.startDir
 			}
+			if s.SID == "" {
+				s.SID = p.wants
+			}
 			if p.term != nil {
 				s.Cols, s.Rows = p.term.Size()
+			} else {
+				s.Cols, s.Rows = p.info.Cols, p.info.Rows
 			}
 			return s
 		}
@@ -903,13 +912,39 @@ func (a *App) snapshot() savedLayout {
 	return l
 }
 
+// forHost is the layout as a host is told it: its own tabs, and of the
+// others only that they are there, as the lex command counts tabs as the
+// window does. What runs elsewhere is no business of a machine.
+func (l savedLayout) forHost(host string) savedLayout {
+	l.Tabs = slices.Clone(l.Tabs)
+	for i, t := range l.Tabs {
+		if t.Host != host {
+			l.Tabs[i] = savedTab{Root: &savedNode{}}
+		}
+	}
+	return l
+}
+
 // save sends the layout to the server, which keeps it on disk.
 func (a *App) save() {
 	a.saveDue = false
 	if a.client == nil {
 		return
 	}
-	b, err := json.Marshal(a.snapshot())
+	l := a.snapshot()
+	// The hosts' servers keep their part, for the lex command in their
+	// panes to find the panes next to one.
+	for name, hc := range a.hosts {
+		if !hc.usable() {
+			continue
+		}
+		if b, err := json.Marshal(l.forHost(name)); err == nil && string(b) != hc.lastLayout {
+			hc.lastLayout = string(b)
+			c := hc.client
+			go c.SetLayout(b)
+		}
+	}
+	b, err := json.Marshal(l)
 	if err != nil || string(b) == a.lastSnapshot {
 		return
 	}
@@ -917,13 +952,6 @@ func (a *App) save() {
 	a.lastSave = time.Now()
 	c := a.client
 	go c.SetLayout(b)
-	// The hosts' servers keep it too, for the lex command in their panes
-	// to find the panes next to one.
-	for _, hc := range a.hosts {
-		if hc.usable() {
-			go hc.client.SetLayout(b)
-		}
-	}
 }
 
 // restore opens the tabs of the saved layout, attaching to the sessions

@@ -487,15 +487,11 @@ func (a *App) paletteItems() []paletteItem {
 			if !match(fmt.Sprintf("%s %s tab %d", name, detail, ti+1)) {
 				continue
 			}
-			ti, t, p := ti, t, p
+			p := p
 			items = append(items, paletteItem{
 				title: name, detail: detail, glyph: paneProgram(p).Glyph,
 				keys: fmt.Sprintf("Tab %d", ti+1),
-				run: func() {
-					a.selectTab(ti)
-					t.setFocus(p)
-					a.focusReq = p
-				},
+				run:  func() { a.showPane(p) },
 			})
 		}
 	}
