@@ -67,7 +67,6 @@ HOME="$FAKE_HOME" exec /bin/sh -c "$1"
 
 var (
 	remoteOnce sync.Once
-	remoteDir  string
 	remoteErr  error
 )
 
@@ -123,15 +122,37 @@ func newRemoteTestApp(t *testing.T) (*App, *ui.Tester) {
 	t.Setenv("FAKE_SSH_ASK", "")
 	a, tt := newTestApp(t)
 	t.Cleanup(func() {
-		// End the machine's server, through a link of its own.
-		if hc := a.hosts["test-host"]; hc != nil && hc.client != nil {
-			hc.client.Shutdown()
-		}
 		a.closeHosts()
-		time.Sleep(100 * time.Millisecond)
+		endMachine(t, servers)
 		os.RemoveAll(home)
 	})
 	return a, tt
+}
+
+// endMachine ends the fake machine's server, through a link of its own
+// once the window's are closed: a window that still shows panes would
+// connect again, and start another server with new shells for them.
+func endMachine(t *testing.T, servers string) {
+	os.Setenv("FAKE_SSH_FAIL", "")
+	os.Setenv("FAKE_SSH_ASK", "")
+	link, err := remote.New("test-host", remote.Options{Servers: servers})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer link.Close()
+	c, err := rex.ConnectWith(rex.Options{Dial: link.Dial})
+	if err != nil {
+		t.Errorf("the machine's server goes on: %v", err)
+		return
+	}
+	defer c.Close()
+	c.Shutdown()
+	select {
+	case <-c.Closed():
+	case <-time.After(5 * time.Second):
+		t.Error("the machine's server does not end")
+	}
 }
 
 // A tab opened on a host runs its panes there: they show that they wait

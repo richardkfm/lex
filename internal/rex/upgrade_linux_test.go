@@ -31,6 +31,7 @@ func buildServers(t *testing.T) (one, two string) {
 	b := &serverBuilds
 	b.once.Do(func() {
 		b.dir, b.err = os.MkdirTemp("", "lex-upgrade")
+		builtIn = append(builtIn, b.dir)
 		for _, v := range []string{"1.0.0", "2.0.0"} {
 			if b.err != nil {
 				return

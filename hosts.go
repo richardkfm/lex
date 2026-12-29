@@ -543,7 +543,14 @@ func (a *App) dropHost(hc *hostConn) {
 	hc.client, hc.link = nil, nil
 	go func() {
 		if c != nil {
-			c.Close()
+			// What it writes still goes out, but not over a link that
+			// hangs, which it would wait for until the link gives up.
+			closed := make(chan struct{})
+			go func() { c.Close(); close(closed) }()
+			select {
+			case <-closed:
+			case <-time.After(time.Second):
+			}
 		}
 		if link != nil {
 			link.Close()
