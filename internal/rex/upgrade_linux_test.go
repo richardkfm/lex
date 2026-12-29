@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -439,6 +441,96 @@ func waitExited(t *testing.T, c *Client, sid string) (in SessionInfo) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	return in
+}
+
+// What a window types as servers take over from each other arrives, all of it
+// and in order, and none of them is refused as a window asks something
+// meanwhile. The other panes make the handover take its time.
+func TestUpgradeKeepsTyped(t *testing.T) {
+	one, two := buildServers(t)
+	c := startServer(t, one)
+	create := func(script string) string {
+		t.Helper()
+		in, err := c.Create(CreateOptions{Command: []string{"/bin/sh", "-c", script}, Cols: 100, Rows: 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	for range 6 {
+		id := create("seq 1 60000; echo filled; exec sleep 600")
+		stream := readAll(c.Stream(id, 100, 30))
+		defer stream.waitFor(t, 0, "filled")
+	}
+	got := filepath.Join(Dir(), "got")
+	reads := create("stty raw -echo; echo ready; exec cat > " + got)
+	untilShows(t, c, reads, "ready")
+	window := c.Stream(reads, 100, 30)
+	go io.Copy(io.Discard, window)
+
+	var typed strings.Builder
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+				fmt.Fprintf(io.MultiWriter(window, &typed), "%d ", i)
+			}
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	for i := range 8 {
+		if err := askUpgrade(t, []string{two, one}[i%2]); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	close(stop)
+	<-stopped
+	want := strings.Fields(typed.String())
+	var has []string
+	for range 200 {
+		b, _ := os.ReadFile(got)
+		if has = strings.Fields(string(b)); len(b) >= typed.Len() {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	for i, w := range want {
+		if i >= len(has) || has[i] != w {
+			t.Fatalf("of %d typed %d arrived, and not %s", len(want), len(has), w)
+		}
+	}
+}
+
+// A client that asks and never takes the answers is let go: it would keep
+// the gate, and so every upgrade waiting.
+func TestStuckClient(t *testing.T) {
+	t.Setenv("LEX_DIR", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(nil, nil, time.Now())
+		client, conn := net.Pipe()
+		defer client.Close()
+		ended := make(chan struct{})
+		go func() {
+			s.handle(s.lines(conn, nil))
+			close(ended)
+		}()
+		client.Write([]byte(`{"id":1,"op":"list"}` + "\n"))
+		synctest.Wait()
+		if gate.TryLock() {
+			gate.Unlock()
+			t.Error("the answer does not wait")
+		}
+		<-ended // or all are blocked, which fails the test
+		if !gate.TryLock() {
+			t.Fatal("the gate is still held")
+		}
+		gate.Unlock()
+	})
 }
 
 // All sessions ended while another server is to take over: they end, or

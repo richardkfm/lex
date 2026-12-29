@@ -69,7 +69,7 @@ type session struct {
 	// read is closed once the program's output ended, and parked told
 	// that reading it stopped for an upgrade.
 	read   chan struct{}
-	parked chan struct{}
+	parked chan chan struct{}
 }
 
 // attached is a connection attached to a session, whose output a
@@ -185,7 +185,7 @@ func newSession(id string, o CreateOptions) (*session, error) {
 // emulate makes the session's screen, and what else it needs to run.
 func (s *session) emulate() error {
 	s.clients = map[*attached]struct{}{}
-	s.done, s.read, s.parked = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	s.done, s.read, s.parked = make(chan struct{}), make(chan struct{}), make(chan chan struct{}, 1)
 	s.replies = make(chan struct{}, 8)
 	// What the emulator would answer programs is dropped: the windows'
 	// terminals answer them, but for the status protocol (status.go).
@@ -425,10 +425,12 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	s.mu.Unlock()
 }
 
-// typed is input from a window.
+// typed is input from a window. An upgrade under way does not hold it up,
+// as it waits for the windows itself.
 func (s *session) typed(p []byte) {
-	gate.RLock()
-	defer gate.RUnlock()
+	if gate.TryRLock() {
+		defer gate.RUnlock()
+	}
 	if text, ends := typedLine(p); ends || text {
 		s.mu.Lock()
 		s.typedAt = time.Time{}
