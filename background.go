@@ -104,7 +104,7 @@ func (a *App) loadBackground(path string, blur int, key string, gen int64) {
 		}
 		b.bmp = ui.NewBitmap(img)
 	}
-	a.laterService(func() {
+	a.update(func() {
 		if a.bgKey == key {
 			a.bg = b
 		}
@@ -263,7 +263,7 @@ func (a *App) chooseBackground() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.laterService(func() { a.setBackground(paths[0]) })
+		a.update(func() { a.setBackground(paths[0]) })
 	}()
 }
 
@@ -329,7 +329,7 @@ func (a *App) customThumb(path string) *ui.Bitmap {
 		small := image.NewRGBA(image.Rect(0, 0, 128, max(1, 128*b.Dy()/b.Dx())))
 		xdraw.BiLinear.Scale(small, small.Bounds(), img, b, xdraw.Src, nil)
 		bmp := ui.NewBitmap(small)
-		a.laterService(func() { a.thumbs[key] = bmp })
+		a.update(func() { a.thumbs[key] = bmp })
 	}()
 	return nil
 }

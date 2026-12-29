@@ -240,7 +240,7 @@ func TestBlur(t *testing.T) {
 	}
 	b := blurred(img, 9)
 	w, h := b.Bounds().Dx(), b.Bounds().Dy()
-	if w >= 200 || abs32(float32(w)/float32(h)-2) > 0.1 {
+	if w >= 200 || abs(float32(w)/float32(h)-2) > 0.1 {
 		t.Fatalf("the blurred picture is %d×%d", w, h)
 	}
 	c := b.RGBAAt(w/2, h/2)
@@ -383,7 +383,7 @@ func TestPaneTints(t *testing.T) {
 	k := themeColors["aurora"]
 	ssh := rex.SessionInfo{Program: "ssh", Args: []string{"ssh", "host"}}
 	agent := rex.SessionInfo{Program: "claude"}
-	if tn := paneTint(k, ssh); !tn.on || tn.col != k.danger || tn.chip != "Remote" || !tn.header || tn.wash {
+	if tn := kindTint(k, paneKind(ssh)); !tn.on || tn.col != k.danger || tn.chip != "Remote" || !tn.header || tn.wash {
 		t.Errorf("an SSH pane's tint: %+v", tn)
 	}
 	for _, th := range themes {
@@ -395,11 +395,11 @@ func TestPaneTints(t *testing.T) {
 			seen[tintColor(kc, tk.id)] = tk.id
 		}
 	}
-	if paneTint(k, agent).on {
+	if kindTint(k, paneKind(agent)).on {
 		t.Error("an agent's pane is tinted by default")
 	}
 	prefs.TintAgents, prefs.PaneTint = true, "wash"
-	if tn := paneTint(k, agent); !tn.on || tn.col != k.magenta || !tn.wash {
+	if tn := kindTint(k, paneKind(agent)); !tn.on || tn.col != k.magenta || !tn.wash {
 		t.Errorf("an agent's tint, asked for: %+v", tn)
 	}
 	prefs = settings{FontSize: defaultFontSize}
@@ -417,7 +417,7 @@ func TestPaneTints(t *testing.T) {
 		t.Fatalf("Wash made the strength %q", prefs.PaneTint)
 	}
 	click("Tint panes by program")
-	if !prefs.NoPaneTints || paneTint(k, ssh).on {
+	if !prefs.NoPaneTints || kindTint(k, paneKind(ssh)).on {
 		t.Fatal("the switch did not turn tints off")
 	}
 	click("Remote sessions")

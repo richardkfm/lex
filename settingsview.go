@@ -28,10 +28,7 @@ func (a *App) settingsButton() {
 	}))
 	gear.OnClick(func() { a.settingsOpen.Set(!a.settingsOpen.Peek()) })
 	ui.PopoverBase(gear, a.settingsOpen, func(panel ui.Element) {
-		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
-			k := a.k()
-			return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadow}))
-		})).Role(ui.RoleDialog).Label("Settings")
+		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), a.panelFace(12, 32, 0)).Role(ui.RoleDialog).Label("Settings")
 		// The panel scrolls in a window too low for all of it.
 		ui.ScrollView().Style(s.Padding(14), s.Gap(14), s.MaxHeight(func() s.Length {
 			return s.Px(max(c.Size().Get().Height-titleH-24, 200))
@@ -183,6 +180,15 @@ func (a *App) separator() {
 func (a *App) textColor() s.Attr  { return s.TextColor(func() s.Color { return a.k().text }) }
 func (a *App) mutedColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textMuted }) }
 func (a *App) faintColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textFaint }) }
+
+// panelFace is the face of a panel over the window: the theme's, its rim's
+// color, and a shadow y down, blurred and spread so much.
+func (a *App) panelFace(y, blur, spread float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		k := a.k()
+		return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: y, Blur: blur, Spread: spread, Color: k.shadow}))
+	})
+}
 
 // themeSettings draws the themes, three to a row, and the choice to
 // follow the system's appearance with a dark and a light one.
@@ -483,7 +489,7 @@ func (a *App) textSettings() {
 		a.watch()
 		at := 0
 		for i, l := range lineSpacings {
-			if abs32(l.height-prefs.lineHeight()) < abs32(lineSpacings[at].height-prefs.lineHeight()) {
+			if abs(l.height-prefs.lineHeight()) < abs(lineSpacings[at].height-prefs.lineHeight()) {
 				at = i
 			}
 		}
@@ -926,13 +932,6 @@ func (a *App) toggleRow(label, hint string, on func() bool, toggle func()) {
 			track.Repaint()
 		})
 	})
-}
-
-func abs32(f float32) float32 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
 
 // tildePath writes a path in the home directory from "~".

@@ -101,10 +101,7 @@ func findCount(st terminal.SearchStatus) string {
 func (a *App) findBar(t *Tab, p *Pane) {
 	ui.Show(func() bool { a.watch(); return p.find.open }, func() {
 		bar := ui.Row().Style(s.Position(s.Absolute), s.Top(4), s.Right(10), s.ZIndex(1), s.Width(330), s.MaxWidth(s.Percent(94)), s.Height(34),
-			s.Padding(0, 5, 0, 10), s.Gap(6), s.Align(s.Center), s.Radius(6), s.BorderWidth(1), s.Dynamic(func() s.Attr {
-				k := a.k()
-				return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -4, Color: k.shadow}))
-			})).Label("Find in Pane")
+			s.Padding(0, 5, 0, 10), s.Gap(6), s.Align(s.Center), s.Radius(6), s.BorderWidth(1), a.panelFace(6, 18, -4)).Label("Find in Pane")
 		bar.OnPress(func(down bool) {
 			// The terminal under it takes no clicks, and the field the keys.
 			if down && t.Focus != p {
@@ -115,7 +112,7 @@ func (a *App) findBar(t *Tab, p *Pane) {
 		})
 		bar.OnShortcut(0, ui.KeyEscape, func() { a.closeFind(p) })
 		bar.Children(func() {
-			ui.Icon(icon("edit-find")).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color { return a.k().textFaint }))
+			ui.Icon(icon("edit-find")).Style(s.Width(14), s.Height(14), s.NoShrink(true), a.faintColor())
 			in := ui.TextInputBase(p.find.text).Placeholder("Find").
 				OnChange(func() {
 					if p.term != nil {

@@ -33,10 +33,7 @@ func (a *App) adopt(host string, in rex.SessionInfo) *Pane {
 			at = slices.Index(a.tabs, old.Tab) + 1
 		}
 	}
-	t := &Tab{ID: a.id(), Host: host, Name: name}
-	t.Root = &Node{ID: a.id(), Pane: p}
-	p.Tab, p.Node = t, t.Root
-	t.setFocus(p)
+	t := a.tabWith(p, host, name)
 	if at <= a.active && len(a.tabs) > 0 {
 		a.active++ // the tab that shows stays so
 	}
@@ -51,7 +48,7 @@ func (a *App) paneOf(host, sid string) *Pane {
 	}
 	for _, t := range a.tabs {
 		for _, p := range t.panes() {
-			if p.host == host && p.SID == sid && !p.closed {
+			if p.host == host && p.SID == sid {
 				return p
 			}
 		}

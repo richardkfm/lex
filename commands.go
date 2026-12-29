@@ -156,7 +156,6 @@ func (a *App) menu() *mygo.Menu {
 	}
 	tabItems := []*mygo.MenuItem{item(&cmdNextTab), item(&cmdPrevTab), item(&cmdNextWaiting), mygo.Separator()}
 	for i := 1; i <= 9; i++ {
-		i := i
 		accel := fmt.Sprintf("CmdOrCtrl+%d", i)
 		if runtime.GOOS != "darwin" {
 			accel = showTabKey(i).String()
@@ -328,10 +327,7 @@ func (a *App) restartFocused() {
 	p := a.newPane(t.Host, a.currentDir(), cols, rows)
 	p.Tab, p.Node = t, old.Node
 	old.Node.Pane = p
-	old.closed = true
-	if old.term != nil {
-		old.term.Close()
-	}
+	old.close()
 	a.killSession(old)
 	if t.Zoom == old {
 		t.Zoom = p
@@ -487,7 +483,6 @@ func (a *App) paletteItems() []paletteItem {
 			if !match(fmt.Sprintf("%s %s tab %d", name, detail, ti+1)) {
 				continue
 			}
-			p := p
 			items = append(items, paletteItem{
 				title: name, detail: detail, glyph: paneProgram(p).Glyph,
 				keys: fmt.Sprintf("Tab %d", ti+1),
@@ -499,7 +494,6 @@ func (a *App) paletteItems() []paletteItem {
 		if cmd.Hidden || !match(cmd.Title) {
 			continue
 		}
-		cmd := cmd
 		items = append(items, paletteItem{title: cmd.Title, keys: cmd.Keys, glyph: "quickopen", run: func() { cmd.Run(a) }})
 	}
 	return append(items, a.hostCommands(match)...)
@@ -550,10 +544,7 @@ func (a *App) palette() {
 	})
 	ui.DialogBase(a.paletteOpen, func(backdrop, panel ui.Element) {
 		backdrop.Style(s.Justify(s.Start), s.Padding(78, 0, 0, 0), s.Background(func() s.Color { return a.k().backdrop }))
-		panel.Style(s.Width(560), s.MaxHeight(440), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
-			k := a.k()
-			return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 24, Blur: 60, Spread: -8, Color: k.shadow}))
-		}))
+		panel.Style(s.Width(560), s.MaxHeight(440), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), a.panelFace(24, 60, -8))
 		// rows are the rows' elements, to scroll the one the keys or the
 		// query choose into view, and only that one, so that the wheel
 		// scrolls the list.
@@ -566,7 +557,7 @@ func (a *App) palette() {
 		}
 		ui.Row().Style(s.Padding(12, 16), s.Gap(10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(func() s.Color { return a.k().panelBorder })).Children(func() {
-			ui.Icon(icon("edit-find")).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return a.k().textFaint }))
+			ui.Icon(icon("edit-find")).Style(s.Width(16), s.Height(16), a.faintColor())
 			in := ui.TextInputBase(a.paletteQuery).Placeholder(func() string {
 				if a.watch(); a.paletteHosts {
 					return "A host to open a tab on, as ssh takes it: name, user@host…"
@@ -593,7 +584,7 @@ func (a *App) palette() {
 			return s.Px(float32(min(max(len(items.Get()), 1)*34+12, 384)))
 		})).Children(func() {
 			ui.Show(func() bool { return len(items.Get()) == 0 }, func() {
-				ui.Text("No matches").Style(s.FontSize(13), s.Padding(14), s.TextColor(func() s.Color { return a.k().textFaint }))
+				ui.Text("No matches").Style(s.FontSize(13), s.Padding(14), a.faintColor())
 			})
 			ui.For(func() []int {
 				n := make([]int, len(items.Get()))
@@ -629,10 +620,10 @@ func (a *App) palette() {
 						return k.textMuted
 					}))
 					ui.Text(func() string { return it().title }).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true),
-						s.Shrink(0.3), s.MinWidth(0), s.TextColor(func() s.Color { return a.k().text }))
+						s.Shrink(0.3), s.MinWidth(0), a.textColor())
 					ui.Show(func() bool { return it().detail != "" }, func() {
 						ui.Text(func() string { return it().detail }).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-							s.TextColor(func() s.Color { return a.k().textFaint }))
+							a.faintColor())
 					})
 					ui.Spacer()
 					ui.Show(func() bool { return it().keys != "" }, func() {

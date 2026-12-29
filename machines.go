@@ -93,12 +93,7 @@ func (a *App) openMachines() {
 		if !m.AtLaunch || m.Host == "" || slices.ContainsFunc(a.tabs, func(t *Tab) bool { return t.Host == m.Host }) {
 			continue
 		}
-		t := &Tab{ID: a.id(), Host: m.Host}
-		p := a.newPane(m.Host, m.Dir, 0, 0)
-		t.Root = &Node{ID: a.id(), Pane: p}
-		p.Tab, p.Node = t, t.Root
-		t.setFocus(p)
-		a.tabs = append(a.tabs, t)
+		a.tabs = append(a.tabs, a.tabWith(a.newPane(m.Host, m.Dir, 0, 0), m.Host, ""))
 	}
 	a.changed()
 }
@@ -260,7 +255,7 @@ func (a *App) machineForm() {
 			})
 		})
 		a.toggleRow("Open at launch", "Lex opens a tab on it as it starts", func() bool { return d.atLaunch },
-			func() { d.atLaunch = !d.atLaunch; a.touch() })
+			func() { d.atLaunch = !d.atLaunch })
 		ui.Show(func() bool { a.watch(); return d.err != "" }, func() {
 			ui.Text(func() string { a.watch(); return d.err }).Style(s.FontSize(11.5), s.LineHeight(1.35),
 				s.TextColor(func() s.Color { return a.k().danger }))

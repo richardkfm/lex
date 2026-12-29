@@ -72,6 +72,15 @@ func (a *App) dark() bool {
 // update runs fn on the main thread, as a handler, from any goroutine,
 // and shows what it changed. Before the view starts, it waits for it.
 func (a *App) update(fn func()) {
+	a.post(func() {
+		fn()
+		a.touch()
+	})
+}
+
+// post is update for an fn that tells itself whether it changed what
+// shows (touch), as one that runs every second.
+func (a *App) post(fn func()) {
 	a.postMu.Lock()
 	c := a.ctx
 	if c == nil {
@@ -79,21 +88,9 @@ func (a *App) update(fn func()) {
 	}
 	a.postMu.Unlock()
 	if c != nil {
-		c.Post(func() {
-			fn()
-			a.touch()
-		})
+		c.Post(fn)
 	}
 }
-
-// later runs fn after the handler running now, as update does.
-func (a *App) later(fn func()) { a.update(fn) }
-
-// laterService is later, for the menus' actions.
-func (a *App) laterService(fn func()) { a.update(fn) }
-
-// post is update.
-func (a *App) post(fn func()) { a.update(fn) }
 
 // start takes the window's context, which the goroutines then post to,
 // and runs what they posted before it.
@@ -133,14 +130,6 @@ func (a *App) changed() {
 	}
 }
 
-// now is the window's clock, or the system's before it opens.
-func (a *App) now() time.Time {
-	if a.ctx != nil {
-		return a.ctx.Now()
-	}
-	return time.Now()
-}
-
 // printed notes that a pane's program printed, from the goroutine
 // reading its session: the pane shows that it prints for activeFor after
 // the last of it.
@@ -158,13 +147,11 @@ func (a *App) printed(p *Pane) {
 // settle ends a pane's printing once it printed nothing for activeFor.
 func (a *App) settle(p *Pane) {
 	since := time.Since(time.Unix(0, p.lastData.Load()))
-	if since >= activeFor || a.ctx == nil {
-		if since >= activeFor {
-			p.busy = false
-			p.printing.Store(false)
-			a.touch()
-		}
-		return
+	if since >= activeFor {
+		p.busy = false
+		p.printing.Store(false)
+		a.touch()
+	} else if a.ctx != nil {
+		a.ctx.After(activeFor-since, func() { a.settle(p) })
 	}
-	a.ctx.After(activeFor-since, func() { a.settle(p) })
 }

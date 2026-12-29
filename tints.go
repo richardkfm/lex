@@ -162,9 +162,6 @@ func (p *Pane) tint(k *colors) tint {
 	return kindTint(k, kind)
 }
 
-// paneTint returns the tint of a session's pane, as the settings ask.
-func paneTint(k *colors, in rex.SessionInfo) tint { return kindTint(k, paneKind(in)) }
-
 // kindTint returns the tint of a kind of pane, as the settings ask.
 func kindTint(k *colors, kind string) tint {
 	if kind == "" || !prefs.tintOn(kind) {
@@ -179,9 +176,4 @@ func kindTint(k *colors, kind string) tint {
 	s := prefs.paneTintStrength()
 	t.header, t.wash = s != "rim", s == "wash"
 	return t
-}
-
-// mixColor mixes b into a by t, from 0 (a) to 1 (b).
-func mixColor(a, b style.Color, t float32) style.Color {
-	return a.Mix(b, t)
 }

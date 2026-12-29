@@ -53,21 +53,13 @@ func (a *App) checkSkill(hc *hostConn) {
 				hc.skillAsked = false // the link was lost: again as it is back
 			}
 			a.releaseHosts()
-			a.touch()
 		})
 	}()
 }
 
 // skillOffer is the active tab's host, when Lex offers to teach its agents.
 func (a *App) skillOffer() string {
-	t := a.tab()
-	if t == nil || t.Host == "" {
-		return ""
-	}
-	if hc := a.hosts[t.Host]; hc != nil && hc.offerSkill && hc.usable() {
-		return t.Host
-	}
-	return ""
+	return a.offerOn(func(hc *hostConn) bool { return hc.offerSkill })
 }
 
 // skillBanner asks whether to teach the agents of the active tab's host.
@@ -132,7 +124,6 @@ func (a *App) setSkill(name string, on bool) {
 				rememberSkill(name, on)
 			}
 			a.releaseHosts()
-			a.touch()
 		})
 	}()
 }
@@ -163,7 +154,7 @@ func (a *App) skillRow(hc *hostConn) {
 	installed := func() bool { a.watch(); return hc.skill != nil && hc.skill.Installed }
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text("Skill for agents").Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(func() s.Color { return a.k().text }))
+			ui.Text("Skill for agents").Style(s.FontSize(12.5), s.FontWeight(600), a.textColor())
 			ui.Text(func() string {
 				switch {
 				case installed():
@@ -172,7 +163,7 @@ func (a *App) skillRow(hc *hostConn) {
 					return "No agent Lex knows has run there yet."
 				}
 				return "Teaches " + listWords(hc.skill.Agents) + " to work with other panes."
-			}).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(func() s.Color { return a.k().textFaint }))
+			}).Style(s.FontSize(11.5), s.LineHeight(1.35), a.faintColor())
 		})
 		ui.Show(installed, func() {
 			a.textButton("Remove Skill").OnClick(a.act(func() { a.setSkill(hc.name, false) }))

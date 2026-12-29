@@ -188,7 +188,8 @@ func (a *App) reset() {
 	a.ctx = nil
 	a.postMu.Unlock()
 	a.rev, a.dragging = nil, nil
-	a.saveDue, a.quitting, a.lastSnapshot, a.title = false, false, "", ""
+	// Its save, if one was coming, went with it.
+	a.saveDue, a.saveLater, a.quitting, a.lastSnapshot = false, false, false, ""
 }
 
 // setServerLibrary gives the session server the libghostty-vt the

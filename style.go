@@ -41,12 +41,6 @@ type colors struct {
 	panel, panelBorder, shadow, backdrop s.Color
 }
 
-// colorsOf returns the colors of the theme the window shows: the one the
-// settings chose, or, following the system, its dark or its light one.
-func colorsOf() *colors {
-	return colorsFor(ui.Current().Theme().Dark)
-}
-
 // colorsFor returns the colors of the theme of the side dark tells.
 func colorsFor(dark bool) *colors {
 	return themeColors[prefs.themeFor(dark).id]
