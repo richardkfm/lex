@@ -219,6 +219,27 @@ func TestBackground(t *testing.T) {
 	if b := wait(); b.bmp == nil || b.w != 80 || b.h != 40 || b.err != "" {
 		t.Fatalf("the picture: %+v", b)
 	}
+	// None lets go of the picture, and choosing it again reads it anew.
+	t.Setenv("LEX_DIR", dir)
+	held := func() *bgSource {
+		a.bgMu.Lock()
+		defer a.bgMu.Unlock()
+		return a.bgSrc
+	}
+	a.setBackground("")
+	for i := 0; held() != nil; i++ {
+		if i == 200 {
+			t.Fatal("the picture is kept without a background")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.bg != nil || a.background() != nil {
+		t.Fatal("a background shows after None")
+	}
+	a.setBackground(path)
+	if b := wait(); b.bmp == nil || b.w != 80 {
+		t.Fatalf("the picture chosen again: %+v", b)
+	}
 	prefs.Background = filepath.Join(dir, "gone.png")
 	if b := wait(); b.bmp != nil || !strings.Contains(b.err, "gone.png") {
 		t.Fatalf("a picture that is not there: %+v", b)
@@ -240,7 +261,7 @@ func TestBlur(t *testing.T) {
 	}
 	b := blurred(img, 9)
 	w, h := b.Bounds().Dx(), b.Bounds().Dy()
-	if w >= 200 || abs32(float32(w)/float32(h)-2) > 0.1 {
+	if w >= 200 || abs(float32(w)/float32(h)-2) > 0.1 {
 		t.Fatalf("the blurred picture is %d×%d", w, h)
 	}
 	c := b.RGBAAt(w/2, h/2)
@@ -383,7 +404,7 @@ func TestPaneTints(t *testing.T) {
 	k := themeColors["aurora"]
 	ssh := rex.SessionInfo{Program: "ssh", Args: []string{"ssh", "host"}}
 	agent := rex.SessionInfo{Program: "claude"}
-	if tn := paneTint(k, ssh); !tn.on || tn.col != k.danger || tn.chip != "Remote" || !tn.header || tn.wash {
+	if tn := kindTint(k, paneKind(ssh)); !tn.on || tn.col != k.danger || tn.chip != "Remote" || !tn.header || tn.wash {
 		t.Errorf("an SSH pane's tint: %+v", tn)
 	}
 	for _, th := range themes {
@@ -395,11 +416,11 @@ func TestPaneTints(t *testing.T) {
 			seen[tintColor(kc, tk.id)] = tk.id
 		}
 	}
-	if paneTint(k, agent).on {
+	if kindTint(k, paneKind(agent)).on {
 		t.Error("an agent's pane is tinted by default")
 	}
 	prefs.TintAgents, prefs.PaneTint = true, "wash"
-	if tn := paneTint(k, agent); !tn.on || tn.col != k.magenta || !tn.wash {
+	if tn := kindTint(k, paneKind(agent)); !tn.on || tn.col != k.magenta || !tn.wash {
 		t.Errorf("an agent's tint, asked for: %+v", tn)
 	}
 	prefs = settings{FontSize: defaultFontSize}
@@ -417,7 +438,7 @@ func TestPaneTints(t *testing.T) {
 		t.Fatalf("Wash made the strength %q", prefs.PaneTint)
 	}
 	click("Tint panes by program")
-	if !prefs.NoPaneTints || paneTint(k, ssh).on {
+	if !prefs.NoPaneTints || kindTint(k, paneKind(ssh)).on {
 		t.Fatal("the switch did not turn tints off")
 	}
 	click("Remote sessions")
@@ -431,5 +452,16 @@ func TestVersionLabel(t *testing.T) {
 		if got := versionLabel(v); got != want {
 			t.Errorf("versionLabel(%q) = %q, want %q", v, got, want)
 		}
+	}
+}
+
+// runPosted runs what was posted in an app without a view.
+func (a *App) runPosted() {
+	a.postMu.Lock()
+	fns := a.posted
+	a.posted = nil
+	a.postMu.Unlock()
+	for _, fn := range fns {
+		fn()
 	}
 }

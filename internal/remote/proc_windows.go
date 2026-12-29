@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// hidden starts ssh without a console window, which Windows would open
-// for a console program that Lex, a GUI program, starts.
+// hidden starts ssh or ssh-keygen without a console window, which Windows
+// would open for a console program that Lex, a GUI program, starts.
 func hidden() *syscall.SysProcAttr {
 	const createNoWindow = 0x08000000
 	return &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}

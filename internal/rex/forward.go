@@ -66,19 +66,8 @@ func (c *Client) DialPort(port int) (net.Conn, error) {
 	if !c.Online() {
 		return nil, ErrOffline // dialing would wait for the link
 	}
-	conn, err := c.dial()
-	if err != nil {
-		return nil, err
-	}
-	b, _ := json.Marshal(forwardStart{Op: "forward", Port: port})
-	if _, err = conn.Write(append(b, '\n')); err == nil {
-		err = readOK(conn)
-	}
-	if err != nil {
-		conn.Close()
-		return nil, olderServer(err, ErrNoForward)
-	}
-	return conn, nil
+	conn, err := c.open(forwardStart{Op: "forward", Port: port})
+	return conn, olderServer(err, ErrNoForward)
 }
 
 // Ports returns the ports programs listen on at the server's machine.

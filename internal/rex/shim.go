@@ -35,11 +35,7 @@ func writeShim(dir, bin string) error {
 	if b, err := os.ReadFile(path); err == nil && string(b) == body {
 		return nil
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeOver(path, []byte(body), mode)
 }
 
 // shimScript returns the name, the text and the mode of the "lex" command

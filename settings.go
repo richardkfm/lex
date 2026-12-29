@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -286,19 +287,23 @@ func applyFont() {
 // changeSettings changes the settings with fn, keeps them, and shows
 // them in every pane at once.
 func (a *App) changeSettings(fn func(*settings)) {
-	motion := prefs.CursorMotion
+	motion, was := prefs.CursorMotion, prefs.cursorSequence()
 	fn(&prefs)
 	prefs.FontSize = min(max(prefs.FontSize, 8), 32)
 	applyFont()
 	applyAppearance()
+	// Told only of a change: a program may have set a shape of its own.
 	cursor := prefs.cursorSequence()
+	reshape := !bytes.Equal(cursor, was)
 	light, dark := termThemes()
 	for _, t := range a.tabs {
 		for _, p := range t.panes() {
 			if p.term != nil {
 				p.term.SetFont(termFont)
 				p.term.SetTheme(light, dark)
-				p.term.Feed(cursor)
+				if reshape {
+					p.term.Feed(cursor)
+				}
 				if prefs.CursorMotion != motion {
 					p.term.SetCursorPainter(cursorPainter())
 				}
@@ -342,8 +347,8 @@ func (a *App) toggleFollowSystem(dark bool) {
 	})
 }
 
-// changeLook changes settings only the window's drawing reads, as the
-// background's, and keeps them: the terminals need not hear of them.
+// changeLook changes settings the terminals need not hear of, as the
+// background's, and keeps them.
 func (a *App) changeLook(fn func(*settings)) {
 	fn(&prefs)
 	saveSettings()

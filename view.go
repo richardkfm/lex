@@ -99,7 +99,6 @@ func (a *App) view() {
 		name, detail := t.label()
 		return strings.TrimSpace(name + " " + detail)
 	}, func(title, _ string) {
-		a.title = title
 		if a.win != nil {
 			a.win.SetTitle(title)
 		}
@@ -176,7 +175,7 @@ func (a *App) titleBar(c *ui.Context) {
 			a.iconButton("quickopen", "Command Palette", 30, 16).Tooltip(tip("Command Palette", &cmdPalette)).
 				OnClick(a.act(a.openPalette))
 			a.iconButton("list-add", "New Tab", 30, 16).Tooltip(tip("New Tab", &cmdNewTab)).
-				OnClick(a.act(func() { a.newTabHere() }))
+				OnClick(a.act(a.newTabHere))
 			a.settingsButton()
 		})
 		if ownControls {
@@ -524,7 +523,7 @@ func (a *App) paneCard(t *Tab, p *Pane) {
 				border = tn.col.Alpha(0.85)
 			}
 			if tn.wash {
-				face = mixColor(face, tn.col, map[bool]float32{true: 0.06, false: 0.05}[a.dark()])
+				face = face.Mix(tn.col, map[bool]float32{true: 0.06, false: 0.05}[a.dark()])
 			}
 		}
 		motion := paneStill
@@ -686,7 +685,7 @@ func (a *App) paneHeader(t *Tab, p *Pane, hovered *ui.Signal[bool]) {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(5), s.Align(s.Center), s.Overflow(s.ClipX)).Children(func() {
 			label := func() (string, string) { a.watch(); return p.label() }
 			ui.Text(func() string { name, _ := label(); return name }).Style(s.FontSize(12.5), s.FontWeight(600),
-				s.TextColor(func() s.Color { return a.k().text }), s.SingleLine(true), s.NoShrink(true), s.MaxWidth(s.Percent(80)))
+				a.textColor(), s.SingleLine(true), s.NoShrink(true), s.MaxWidth(s.Percent(80)))
 			ui.Show(func() bool { _, detail := label(); return detail != "" }, func() {
 				ui.Text(func() string { _, detail := label(); return detail }).Style(s.FontSize(12.5), s.FontWeight(500),
 					s.TextColor(func() s.Color { return a.k().text.Alpha(0.86) }), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
@@ -762,7 +761,7 @@ func (a *App) tintChip(tn tint) {
 		s.Background(tn.col.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(tn.col.Alpha(0.4))).Label(tn.chip).Children(func() {
 		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(tn.col))
 		ui.Text(tn.chip).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true),
-			s.TextColor(func() s.Color { return a.k().text }))
+			a.textColor())
 	})
 }
 
@@ -852,7 +851,7 @@ func (a *App) statusChip(word, tip string, col s.Color) {
 	ui.Row().Style(s.Height(18), s.Padding(0, 7), s.Margin(0, 0, 0, 2), s.Align(s.Center), s.Radius(9), s.NoShrink(true),
 		s.Background(col.Alpha(0.18)), s.BorderWidth(1), s.BorderColor(col.Alpha(0.55))).Label(tip).Tooltip(tip).Children(func() {
 		ui.Text(word).Style(s.FontSize(11), s.FontWeight(600), s.SingleLine(true),
-			s.TextColor(func() s.Color { return a.k().text }))
+			a.textColor())
 	})
 }
 
@@ -872,19 +871,20 @@ func activityDot(col s.Color, size float32) ui.Element {
 
 // errorBanner shows what went wrong with the server.
 func (a *App) errorBanner() {
+	a.banner(func() {
+		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(func() s.Color { return a.k().danger }))
+		ui.Text(func() string { a.watch(); return a.err }).Style(s.FontSize(12.5), s.MaxWidth(520), a.textColor())
+		a.iconButton("window-close", "Dismiss", 22, 14).OnClick(a.act(func() { a.err = "" }))
+	})
+}
+
+// banner shows a row over the panes, at the window's lower edge. Its
+// buttons leave the keyboard focus to the pane that has it.
+func (a *App) banner(row func()) {
 	ui.Overlay(func() {
 		ui.Row().Style(s.Position(s.Absolute), s.Bottom(18), s.Left(0), s.Right(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
 			ui.Row().Style(s.Gap(10), s.Padding(8, 10, 8, 14), s.Radius(cardR), s.Align(s.Center), s.BorderWidth(1),
-				s.Dynamic(func() s.Attr {
-					k := a.k()
-					return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder),
-						s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: k.shadow}))
-				})).Children(func() {
-				ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(func() s.Color { return a.k().danger }))
-				ui.Text(func() string { a.watch(); return a.err }).Style(s.FontSize(12.5), s.MaxWidth(520),
-					s.TextColor(func() s.Color { return a.k().text }))
-				a.iconButton("window-close", "Dismiss", 22, 14).OnClick(a.act(func() { a.err = "" }))
-			})
+				a.panelFace(8, 24, 0)).KeepFocus().Children(row)
 		})
 	})
 }

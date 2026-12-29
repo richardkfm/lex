@@ -15,8 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	"lex/internal/rex"
+	"time"
 )
 
 // fetchedServers is a directory of servers as a build that downloads
@@ -71,12 +70,7 @@ func TestLinkFetches(t *testing.T) {
 			l.Download()
 		}
 		sts.waitFor(t, Online)
-		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.Shutdown()
-		c.Close()
+		shutdown(t, l)
 		l.Close()
 		if installs := l.installed(); installs != 1 {
 			t.Errorf("link %d: %d installs", i, installs)
@@ -136,6 +130,33 @@ func TestLinkFetchFails(t *testing.T) {
 	}
 }
 
+// Closing a link does not wait for a download that hangs.
+func TestLinkCloseFetching(t *testing.T) {
+	got, end := make(chan struct{}, 1), make(chan struct{})
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got <- struct{}{}
+		<-end
+	}))
+	defer hs.Close()
+	defer close(end)
+	newMachine(t)
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: fetchedServers(t, hs.URL, nil, "0123456789abcdef"), OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sts.waitFor(t, Stopped)
+	l.Download()
+	<-got
+	closed := make(chan struct{})
+	go func() { l.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Error("Close waits")
+	}
+}
+
 // A server can be given as an archive, where Lex has none to download:
 // it is checked, put on the machine, and kept for the next links of the
 // same build.
@@ -146,6 +167,8 @@ func TestLinkOwnArchive(t *testing.T) {
 	}
 	none := t.TempDir() // a build from source, without servers
 	cache := filepath.Join(t.TempDir(), "cache")
+	arm := append([]byte("\x7fELF"), make([]byte, 60)...)
+	arm[18] = 40 // e_machine, of 32-bit ARM
 	for i := range 2 {
 		m := newMachine(t)
 		sts := newStatuses()
@@ -165,6 +188,7 @@ func TestLinkOwnArchive(t *testing.T) {
 				{[]byte("not gzip"), "not an archive of Lex's server"},
 				{gzipTar(t, map[string][]byte{"lex-server": []byte("x")}), "it has no libghostty-vt.so"},
 				{gzipTar(t, map[string][]byte{"lex-server": []byte("#!/bin/sh"), "libghostty-vt.so": nil}), "not a Linux program"},
+				{gzipTar(t, map[string][]byte{"lex-server": arm, "libghostty-vt.so": nil}), "is for ARM, not for " + runtime.GOARCH},
 			} {
 				if err := l.UseArchive(bad.tgz); err == nil || !strings.Contains(err.Error(), bad.want) {
 					t.Errorf("a bad archive: %v, want %q", err, bad.want)
@@ -175,12 +199,7 @@ func TestLinkOwnArchive(t *testing.T) {
 			}
 		}
 		sts.waitFor(t, Online)
-		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.Shutdown()
-		c.Close()
+		shutdown(t, l)
 		l.Close()
 		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id, "lex-server")); err != nil {
 			t.Errorf("link %d: not on the machine: %v", i, err)

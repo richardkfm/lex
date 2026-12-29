@@ -32,7 +32,7 @@ func (a *App) hostStatus(hc *hostConn, st remote.Status) {
 	hc.status = st
 	switch st.State {
 	case remote.Waiting:
-		a.tickUntil(st.RetryAt)
+		a.countDown(hc)
 	case remote.Online:
 		hc.prompted = false
 		if st.Password {
@@ -113,9 +113,9 @@ func (a *App) questionForm(p *Pane) {
 	}
 	muted := s.TextColor(func() s.Color { return a.k().text.Alpha(0.85) })
 	ui.Column().Style(s.Align(s.Center), s.Gap(10), s.MaxWidth(440)).Children(func() {
-		ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), s.TextColor(func() s.Color { return a.k().textMuted }))
+		ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), a.mutedColor())
 		ui.Text(func() string { return questionTitle(name, q()) }).Style(s.FontSize(13), s.FontWeight(600), s.TextAlign(s.Center),
-			s.TextColor(func() s.Color { return a.k().text }))
+			a.textColor())
 		ui.Text(func() string { return strings.TrimSpace(q().Prompt) }).Style(s.FontSize(12), s.LineHeight(1.4),
 			s.TextAlign(s.Center), muted)
 		ui.Show(func() bool { return q().Again }, func() {
@@ -158,52 +158,47 @@ func questionTitle(name string, q remote.Question) string {
 	return "Log in to " + name
 }
 
+// offerOn is the active tab's host, when it can be used and Lex offers
+// something for it, as offered tells.
+func (a *App) offerOn(offered func(*hostConn) bool) string {
+	if hc := a.hosts[a.shownHost()]; hc != nil && offered(hc) && hc.usable() {
+		return hc.name
+	}
+	return ""
+}
+
 // keyOffer is the active tab's host, when Lex offers to set up a key on
 // it.
 func (a *App) keyOffer() string {
-	t := a.tab()
-	if t == nil || t.Host == "" {
-		return ""
-	}
-	if hc := a.hosts[t.Host]; hc != nil && hc.offerKey && hc.usable() {
-		return t.Host
-	}
-	return ""
+	return a.offerOn(func(hc *hostConn) bool { return hc.offerKey })
 }
 
 // keyBanner offers to log in to the active tab's host with a key of
 // Lex's from now on, after logging in took a password.
 func (a *App) keyBanner() {
-	host := func() string { a.watch(); return a.keyOffer() }
-	a.offerBanner(func() string {
-		return "Log in to " + host() + " with a key from now on? Lex makes a key of its own and adds it to ~/.ssh/authorized_keys there."
-	}, func() {
+	a.offerBanner(a.keyOffer, func(host string) string {
+		return "Log in to " + host + " with a key from now on? Lex makes a key of its own and adds it to ~/.ssh/authorized_keys there."
+	}, func(host func() string) {
 		a.textButton("Use a Key").OnClick(a.act(func() { a.useKey(host()) }))
 		a.textButton("Don't Ask Again").OnClick(a.act(func() { a.declineKey(host()) }))
-		a.iconButton("window-close", "Not Now", 22, 14).OnClick(a.act(func() {
-			if hc := a.hosts[host()]; hc != nil {
-				hc.offerKey = false
-			}
-		}))
-	})
+	}, func(hc *hostConn) { hc.offerKey = false })
 }
 
-// offerBanner asks the user something of the active tab's host, over the
-// panes, with buttons for the answers.
-func (a *App) offerBanner(text func() string, buttons func()) {
-	ui.Overlay(func() {
-		ui.Row().Style(s.Position(s.Absolute), s.Bottom(18), s.Left(0), s.Right(0), s.Justify(s.Center)).PassThrough(true).Children(func() {
-			ui.Row().Style(s.Gap(10), s.Padding(8, 10, 8, 14), s.Radius(cardR), s.Align(s.Center), s.BorderWidth(1),
-				s.Dynamic(func() s.Attr {
-					k := a.k()
-					return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder),
-						s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: k.shadow}))
-				})).Children(func() {
-				ui.Icon(icon("network-workgroup")).Style(s.Width(16), s.Height(16), s.TextColor(func() s.Color { return a.k().textMuted }))
-				ui.Text(text).Style(s.FontSize(12.5), s.MaxWidth(440), s.LineHeight(1.35), s.TextColor(func() s.Color { return a.k().text }))
-				buttons()
-			})
-		})
+// offerBanner asks the user something of the active tab's host, which
+// offer gives, over the panes, with buttons for the answers, and one more
+// that has drop end the offer for now.
+func (a *App) offerBanner(offer func() string, question func(host string) string, buttons func(host func() string), drop func(*hostConn)) {
+	host := func() string { a.watch(); return offer() }
+	a.banner(func() {
+		ui.Icon(icon("network-workgroup")).Style(s.Width(16), s.Height(16), a.mutedColor())
+		ui.Text(func() string { return question(host()) }).
+			Style(s.FontSize(12.5), s.MaxWidth(440), s.LineHeight(1.35), a.textColor())
+		buttons(host)
+		a.iconButton("window-close", "Not Now", 22, 14).OnClick(a.act(func() {
+			if hc := a.hosts[host()]; hc != nil {
+				drop(hc)
+			}
+		}))
 	})
 }
 

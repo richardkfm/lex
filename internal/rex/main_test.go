@@ -20,5 +20,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	LibraryPath = path
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, dir := range builtIn {
+		os.RemoveAll(dir)
+	}
+	os.Exit(code)
 }
+
+// builtIn are the directories of what tests build once for them all.
+var builtIn []string

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -63,7 +62,7 @@ func hostInfo() HostInfo {
 		if b, err := os.ReadFile("/etc/os-release"); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {
 				if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
-					h.OS, _ = strconv.Unquote(v)
+					h.OS = strings.Trim(v, `"'`) // quoted either way, or not
 				}
 			}
 		}

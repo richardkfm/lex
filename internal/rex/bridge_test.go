@@ -258,6 +258,80 @@ func TestFirstAttachDrops(t *testing.T) {
 	}
 }
 
+// What is typed while a stream attaches again is typed once it did, in
+// order, as when another server took the place of the session's; but not
+// late, if the client lost its connection meanwhile, nor a part of much.
+func TestTypedWhileAttaching(t *testing.T) {
+	server := sendServer(t)
+	// Once armed, the next dial tells that it began, and waits.
+	var armed atomic.Bool
+	began, goOn := make(chan struct{}), make(chan struct{})
+	conns := make(chan net.Conn, 20)
+	statuses := make(chan bool, 10)
+	c, err := ConnectWith(Options{Reconnect: true, OnStatus: func(on bool) { statuses <- on }, Dial: func() (net.Conn, error) {
+		if armed.CompareAndSwap(true, false) {
+			began <- struct{}{}
+			<-goOn
+		}
+		conn, err := localDial()
+		conns <- conn
+		return conn, err
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	control := <-conns
+	id := shSession(t, server, "exec sh")
+	s := c.Stream(id, 80, 24)
+	s.Resize(80, 24)
+	out := readAll(s)
+	lose := func() {
+		t.Helper()
+		armed.Store(true)
+		(<-conns).Close()
+		select {
+		case <-began:
+		case <-time.After(5 * time.Second):
+			t.Fatal("it does not attach again")
+		}
+	}
+
+	lose()
+	s.Write([]byte("echo fi''rst"))
+	s.Write([]byte("-and\n"))
+	mark := out.len()
+	goOn <- struct{}{}
+	out.waitFor(t, mark, "first-and")
+
+	lose()
+	s.Write([]byte("echo mu''ch " + strings.Repeat("x", maxHeld)))
+	s.Write([]byte("\necho a pa''rt\n"))
+	mark = out.len()
+	goOn <- struct{}{}
+	out.waitFor(t, mark, resetTerminal)
+
+	lose()
+	s.Write([]byte("echo la''te\n"))
+	control.Close()
+	status(t, statuses, false)
+	status(t, statuses, true)
+	mark = out.len()
+	goOn <- struct{}{}
+	out.waitFor(t, mark, resetTerminal)
+	s.Write([]byte("echo la''st\n"))
+	out.waitFor(t, mark, "last")
+	cp, err := c.Capture(id, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, no := range []string{"much", "a part", "late"} {
+		if strings.Contains(cp.Text, no) {
+			t.Errorf("%q was typed: %q", no, cp.Text)
+		}
+	}
+}
+
 // A client closed while it connects again stops trying.
 func TestCloseWhileOffline(t *testing.T) {
 	l := &link{}

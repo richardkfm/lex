@@ -8,6 +8,7 @@ package main
 // attach again, with what their programs printed meanwhile.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log"
@@ -123,13 +124,10 @@ func remoteCache() string {
 	return filepath.Join(dir, "servers")
 }
 
-// host returns the connection to a host, made and started as first asked
-// for.
-func (a *App) host(name string) *hostConn { return a.openHost(name, false) }
-
-// openHost is host; a link it makes logs in as ssh does when ask is set,
-// asking the user (a password, a code), for a tab the user opens: a tab
-// restored as Lex starts asks nothing until it shows (autoLogin).
+// openHost returns the connection to a host, made and started as first
+// asked for. A link it makes logs in as ssh does when ask is set, asking
+// the user (a password, a code), for a tab the user opens: a tab restored
+// as Lex starts asks nothing until it shows (autoLogin).
 func (a *App) openHost(name string, ask bool) *hostConn {
 	if hc := a.hosts[name]; hc != nil {
 		return hc
@@ -251,19 +249,10 @@ func (a *App) hostSessions(hc *hostConn, hello rex.Hello, herr error, infos []re
 	}
 	hc.lastLayout = ""
 	a.runWaiting(hc)
-	shown := map[string]bool{}
-	for _, t := range a.tabs {
-		for _, p := range t.panes() {
-			if p.host == hc.name && p.SID != "" {
-				shown[p.SID] = true
-			}
-		}
-	}
 	for _, in := range sortedInfos(hc.live) {
-		if shown[in.ID] {
-			continue
+		if a.paneOf(hc.name, in.ID) == nil {
+			a.adopt(hc.name, in)
 		}
-		a.adopt(hc.name, in)
 	}
 	a.changed()
 }
@@ -326,27 +315,7 @@ func (a *App) runWaiting(hc *hostConn) {
 	a.checkSkill(hc)
 	if kills := hc.kills; len(kills) > 0 {
 		hc.kills = nil
-		c := hc.client
-		hc.busy++
-		go func() {
-			var failed, ended []string
-			for _, sid := range kills {
-				if c.Kill(sid) != nil {
-					failed = append(failed, sid)
-				} else {
-					ended = append(ended, sid)
-				}
-			}
-			forgetEnded(hc.name, ended)
-			if failed != nil {
-				time.Sleep(killAgain)
-			}
-			a.update(func() {
-				hc.busy--
-				a.killLater(hc, failed)
-				a.releaseHosts()
-			})
-		}()
+		a.endSessions(hc, kills)
 	}
 	a.releaseHosts()
 }
@@ -354,7 +323,7 @@ func (a *App) runWaiting(hc *hostConn) {
 // whenHost runs fn with the host's client, at once when it can be used,
 // or once it can.
 func (a *App) whenHost(name string, fn func(*rex.Client)) {
-	hc := a.host(name)
+	hc := a.openHost(name, false)
 	if hc.usable() {
 		fn(hc.client)
 		return
@@ -386,10 +355,13 @@ func (a *App) pollHost(hc *hostConn, c *rex.Client) {
 			byID[in.ID] = in
 			sids = append(sids, in.ID)
 		}
-		a.update(func() {
-			if a.hosts[hc.name] == hc {
-				hc.sids = sids
-				a.apply(hc.name, byID)
+		a.post(func() {
+			if a.hosts[hc.name] != hc {
+				return
+			}
+			hc.sids = sids
+			if a.apply(hc.name, byID) {
+				a.touch()
 			}
 		})
 	}
@@ -404,7 +376,7 @@ func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pa
 			return
 		}
 		hc := a.hosts[host]
-		if in, ok := hc.live[sid]; ok && sid != "" && !a.shows(host, sid) {
+		if in, ok := hc.live[sid]; ok && sid != "" && a.paneOf(host, sid) == nil {
 			p.SID, p.wants, p.info, p.pending, p.home = sid, "", in, false, hc.hello.Host.Home
 			p.opened = in.Place != nil
 			a.attach(p, in.Cols, in.Rows)
@@ -421,27 +393,16 @@ func (a *App) remotePane(host, dir, sid string, cols, rows int, opened bool) *Pa
 	return p
 }
 
-// shows tells whether a pane shows a session of a host.
-func (a *App) shows(host, sid string) bool {
-	for _, t := range a.tabs {
-		for _, p := range t.panes() {
-			if p.host == host && p.SID == sid {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // createRemote makes the session of a pane on a host, off the main
 // thread, and attaches the pane to it.
 func (a *App) createRemote(p *Pane, c *rex.Client, id, dir string, cols, rows int) {
 	if cols <= 0 {
 		cols, rows = 80, 24
 	}
+	opts := rex.CreateOptions{ID: id, Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt(),
+		Resumes: p.resumes, ResumeNow: prefs.ResumeAgents}
 	go func() {
-		info, err := c.Create(rex.CreateOptions{ID: id, Dir: dir, Cols: cols, Rows: rows, Prompt: prefs.prompt(),
-			Resumes: p.resumes, ResumeNow: prefs.ResumeAgents})
+		info, err := c.Create(opts)
 		a.update(func() {
 			hc := a.hosts[p.host]
 			if p.closed || hc == nil || hc.client != c {
@@ -465,7 +426,6 @@ func (a *App) createRemote(p *Pane, c *rex.Client, id, dir string, cols, rows in
 			}
 			if err != nil {
 				p.failed = err.Error()
-				a.touch()
 				return
 			}
 			p.SID, p.wants, p.info, p.pending, p.home = info.ID, "", info, false, hc.hello.Host.Home
@@ -508,10 +468,7 @@ func (a *App) killLater(hc *hostConn, sids []string) {
 // killSession ends a pane's session: on a host that is offline, once it
 // is back.
 func (a *App) killSession(p *Pane) {
-	sid := p.SID
-	if sid == "" {
-		sid = p.wants // its host has yet to attach it
-	}
+	sid := cmp.Or(p.SID, p.wants) // its host may have yet to attach it
 	if sid == "" {
 		return
 	}
@@ -533,15 +490,26 @@ func (a *App) killSession(p *Pane) {
 		hc.kills = append(hc.kills, sid)
 		return
 	}
+	a.endSessions(hc, []string{sid})
+}
+
+// endSessions ends sessions on a host that can be used, whose link stays
+// meanwhile, and tries again later those it could not.
+func (a *App) endSessions(hc *hostConn, sids []string) {
 	c := hc.client
-	hc.busy++ // the link stays until the session ended
+	hc.busy++
 	go func() {
-		var failed []string
-		if c.Kill(sid) != nil {
-			failed = []string{sid}
+		var failed, ended []string
+		for _, sid := range sids {
+			if c.Kill(sid) != nil {
+				failed = append(failed, sid)
+			} else {
+				ended = append(ended, sid)
+			}
+		}
+		forgetEnded(hc.name, ended)
+		if failed != nil {
 			time.Sleep(killAgain)
-		} else {
-			forgetEnded(hc.name, []string{sid})
 		}
 		a.update(func() {
 			hc.busy--
@@ -575,7 +543,14 @@ func (a *App) dropHost(hc *hostConn) {
 	hc.client, hc.link = nil, nil
 	go func() {
 		if c != nil {
-			c.Close()
+			// What it writes still goes out, but not over a link that
+			// hangs, which it would wait for until the link gives up.
+			closed := make(chan struct{})
+			go func() { c.Close(); close(closed) }()
+			select {
+			case <-closed:
+			case <-time.After(time.Second):
+			}
 		}
 		if link != nil {
 			link.Close()
@@ -596,22 +571,25 @@ func (a *App) disconnectHost(name string) {
 	if hc := a.hosts[name]; hc != nil {
 		hc.kills = nil
 	}
-	for _, t := range slices.Clone(a.tabs) {
-		if t.Host != name {
-			continue
-		}
-		for _, p := range t.panes() {
-			p.closed = true
-			if p.term != nil {
-				p.term.Close() // detaches
-			}
-		}
-		a.removeTab(t)
-	}
+	a.closeTabsOf(name)
 	if hc := a.hosts[name]; hc != nil {
 		a.dropHost(hc)
 	}
 	a.changed()
+}
+
+// closeTabsOf closes the tabs of a host, whose sessions it leaves as they
+// are.
+func (a *App) closeTabsOf(host string) {
+	for _, t := range slices.Clone(a.tabs) {
+		if t.Host != host {
+			continue
+		}
+		for _, p := range t.panes() {
+			p.close()
+		}
+		a.removeTab(t)
+	}
 }
 
 // sessions are the IDs of the sessions of a host that Lex knows of.
@@ -619,10 +597,7 @@ func (hc *hostConn) sessions(a *App) []string {
 	sids := slices.Clone(hc.sids)
 	for _, t := range a.tabs {
 		for _, p := range t.panes() {
-			sid := p.SID
-			if sid == "" {
-				sid = p.wants
-			}
+			sid := cmp.Or(p.SID, p.wants)
 			if p.host == hc.name && sid != "" && !slices.Contains(sids, sid) {
 				sids = append(sids, sid)
 			}
@@ -664,18 +639,7 @@ func (a *App) endHost(name string) {
 			a.releaseHosts()
 		})
 	}()
-	for _, t := range slices.Clone(a.tabs) {
-		if t.Host != name {
-			continue
-		}
-		for _, p := range t.panes() {
-			p.closed = true
-			if p.term != nil {
-				p.term.Close()
-			}
-		}
-		a.removeTab(t)
-	}
+	a.closeTabsOf(name)
 	// A tab opened on the host meanwhile gets the next server, of this
 	// Lex, which the bridge starts as the client connects again.
 	a.changed()
@@ -838,8 +802,6 @@ func (f recentFile) save() {
 	}
 }
 
-func loadRecentHosts() []string { return hostsFile().Recent }
-
 // rememberHost puts a host first among the recent ones.
 func (a *App) rememberHost(name string) {
 	editHostsFile(func(f *recentFile) bool {
@@ -858,7 +820,7 @@ func (a *App) rememberHost(name string) {
 // hostChoices are the hosts the palette offers to open a tab on: the
 // recent ones, then those of ~/.ssh/config.
 func hostChoices() []string {
-	hosts := loadRecentHosts()
+	hosts := hostsFile().Recent
 	for _, h := range remote.ConfigHosts() {
 		if !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
@@ -872,8 +834,8 @@ func hostChoices() []string {
 // link tries again as it ends.
 func (a *App) loginHost(name string) {
 	ssh := "ssh"
-	if p := os.Getenv("LEX_SSH"); p != "" {
-		ssh = strings.Fields(p)[0]
+	if v := strings.Fields(os.Getenv("LEX_SSH")); len(v) > 0 {
+		ssh = v[0]
 	}
 	cmd := []string{ssh}
 	if hc := a.hosts[name]; hc != nil && hc.link != nil {
@@ -887,22 +849,7 @@ func (a *App) loginHost(name string) {
 	}
 	p := &Pane{ID: a.id(), SID: info.ID, info: info, loginFor: name}
 	a.attach(p, 80, 24)
-	t := &Tab{ID: a.id(), Name: "Log in to " + name}
-	t.Root = &Node{ID: a.id(), Pane: p}
-	p.Tab, p.Node = t, t.Root
-	t.setFocus(p)
-	at := min(a.active+1, len(a.tabs))
-	a.tabs = slices.Insert(a.tabs, at, t)
-	a.active = at
-	a.focusReq = p
-	a.changed()
-}
-
-// loggedIn has a host's link try again, as its login pane ends.
-func (a *App) loggedIn(name string) {
-	if hc := a.hosts[name]; hc != nil && hc.link != nil {
-		hc.link.Retry()
-	}
+	a.showNewTab(a.tabWith(p, "", "Log in to "+name))
 }
 
 // localDir is the directory a pane on this machine opens in: the focused

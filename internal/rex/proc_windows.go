@@ -110,7 +110,7 @@ func processDir(h windows.Handle) string {
 	}
 	// CurrentDirectory starts with its path, DosPath.
 	var dir unicodeString
-	if !read(params+unsafe.Offsetof(windows.RTL_USER_PROCESS_PARAMETERS{}.CurrentDirectory), unsafe.Pointer(&dir), unsafe.Sizeof(dir)) || dir.Length == 0 {
+	if !read(params+unsafe.Offsetof(windows.RTL_USER_PROCESS_PARAMETERS{}.CurrentDirectory), unsafe.Pointer(&dir), unsafe.Sizeof(dir)) || dir.Length < 2 {
 		return ""
 	}
 	text := make([]uint16, dir.Length/2)

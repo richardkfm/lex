@@ -143,3 +143,25 @@ func TestGlideBurst(t *testing.T) {
 		t.Errorf("the burst starts from %v, not where the cursor showed", got)
 	}
 }
+
+// The shape a program gave the cursor stays as other settings change, and
+// gives way to one chosen in the settings.
+func TestCursorShapeStays(t *testing.T) {
+	saved, font := prefs, termFont
+	t.Cleanup(func() { prefs, termFont = saved, font })
+	prefs = settings{FontSize: defaultFontSize}
+	applyFont()
+	a, tt := newTestApp(t)
+	term := a.tab().Focus.term
+	shape := terminal.CursorStyle(-1)
+	term.SetCursorPainter(func(_ *ui.Painter, c terminal.CursorPaint) { shape = c.Style })
+	term.Feed([]byte("\x1b[6 q"))
+	waitFor(t, tt, "the program's bar", func() bool { return shape == terminal.CursorBar })
+	a.setFontSize(defaultFontSize + 1)
+	tt.Advance(time.Second)
+	if shape != terminal.CursorBar {
+		t.Errorf("larger text made the program's bar %v", shape)
+	}
+	a.changeSettings(func(s *settings) { s.Cursor = "underline" })
+	waitFor(t, tt, "the underline chosen", func() bool { return shape == terminal.CursorUnderline })
+}

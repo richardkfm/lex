@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -39,12 +40,43 @@ func TestLinkFlaps(t *testing.T) {
 	}
 }
 
+// TestLinkWakes: a computer that slept as a link waited to try again, which
+// stops the timers, has it try as it wakes, and soon again while the network
+// is not back yet, rather than after the long wait from before.
+func TestLinkWakes(t *testing.T) {
+	sshScript(t, "echo 'Network is unreachable' >&2\nexit 255\n")
+	var slept atomic.Int64
+	was := wallClock
+	wallClock = func() time.Time { return was().Add(time.Duration(slept.Load())) }
+	defer func() { wallClock = was }()
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	waits := func() time.Duration { return time.Until(sts.waitFor(t, Waiting).RetryAt).Round(time.Second) }
+	for want := minWait; want <= 16*time.Second; want *= 2 {
+		if got := waits(); got != want {
+			t.Fatalf("it waits %v, want %v", got, want)
+		}
+		if want < 16*time.Second {
+			l.Retry()
+		}
+	}
+	start := time.Now()
+	slept.Store(int64(3 * time.Hour))
+	if got := waits(); got != minWait || time.Since(start) > 10*time.Second {
+		t.Errorf("after %v it waits %v, want %v", time.Since(start), got, minWait)
+	}
+}
+
 // TestStopLeftover: stopping ssh does not wait for what it left behind,
 // as the ssh of a ProxyJump, which holds its output.
 func TestStopLeftover(t *testing.T) {
 	sshScript(t, "sleep 30 &\necho $! > pid\necho lex-ok\nexec sleep 30\n")
 	l := &Link{host: "host"}
-	p, err := l.start("true", nil)
+	p, err := l.start("true")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +106,58 @@ func TestLinkJunk(t *testing.T) {
 	case <-closed:
 	case <-time.After(10 * time.Second):
 		t.Error("Close waits")
+	}
+}
+
+// TestLinkEndlessLine: a login that prints without ever ending the line
+// fails as soon as it printed too much, rather than be read without end.
+func TestLinkEndlessLine(t *testing.T) {
+	sshScript(t, "head -c 1000000 /dev/zero | tr '\\0' x\nexec sleep 30\n")
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if st := sts.waitFor(t, Waiting); !strings.Contains(st.Err.Error(), "too much") {
+		t.Errorf("%v", st.Err)
+	}
+}
+
+// TestLinkAsksLate: a question that comes once its ssh ended, and the try
+// with it, is declined: it leaves the link stopped.
+func TestLinkAsksLate(t *testing.T) {
+	dir := sshScript(t, "(sleep 0.5; \"$SSH_ASKPASS\" \"me@host's password: \"; echo $? > asked) >/dev/null 2>&1 &\n"+
+		"echo 'Permission denied' >&2\nexit 255\n")
+	sts := newStatuses()
+	l, err := New("host", Options{Servers: servers, Ask: true, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	sts.waitFor(t, Stopped)
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if b, _ := os.ReadFile(filepath.Join(dir, "asked")); len(b) > 0 {
+			break
+		}
+		if st := l.Status(); st.State != Stopped {
+			t.Fatalf("the link is %v", st.State)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "asked")); string(b) != "1\n" {
+		t.Errorf("askpass exited with %q, want 1", b)
+	}
+}
+
+// TestCloseAfterRetry: a link told to try again and then closed starts no
+// other ssh.
+func TestCloseAfterRetry(t *testing.T) {
+	l := &Link{changed: make(chan struct{}), retry: make(chan struct{}, 1), done: make(chan struct{})}
+	close(l.done)
+	for range 50 {
+		l.Retry()
+		if l.pause(0) {
+			t.Fatal("the closed link tries again")
+		}
 	}
 }

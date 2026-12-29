@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -60,10 +61,8 @@ func (a *App) debug(dir, line string) {
 			}
 		})
 	case "size":
-		var w, h int
-		if _, err := fmtSscan(arg, &w, &h); err == nil {
-			win.SetSize(w, h)
-		}
+		w, h, _ := strings.Cut(arg, " ")
+		win.SetSize(atoi(w), atoi(h))
 	default:
 		for _, cmd := range commands {
 			if strings.EqualFold(strings.ReplaceAll(cmd.Title, " ", "-"), verb) {
@@ -76,8 +75,8 @@ func (a *App) debug(dir, line string) {
 		case "focus":
 			a.update(func() {
 				if t := a.tab(); t != nil {
-					if ps := t.panes(); atoi(arg)-1 < len(ps) {
-						t.setFocus(ps[atoi(arg)-1])
+					if ps, i := t.panes(), atoi(arg)-1; i >= 0 && i < len(ps) {
+						t.setFocus(ps[i])
 						a.focusReq = t.Focus
 					}
 				}
@@ -102,18 +101,8 @@ func (a *App) debug(dir, line string) {
 	}
 }
 
+// atoi is a number of a script's, 0 for anything else.
 func atoi(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= '0' && r <= '9' {
-			n = n*10 + int(r-'0')
-		}
-	}
+	n, _ := strconv.Atoi(s)
 	return n
-}
-
-func fmtSscan(s string, w, h *int) (int, error) {
-	a, b, _ := strings.Cut(s, " ")
-	*w, *h = atoi(a), atoi(b)
-	return 2, nil
 }

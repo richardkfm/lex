@@ -304,7 +304,7 @@ func resolveTarget(ref, self string, sessions []rex.SessionInfo, pl *paneLayout)
 	if len(running) == 0 || byID || ref == "." || slices.Contains(directions, strings.ToLower(ref)) {
 		return resolvePane(ref, self, sessions, pl)
 	}
-	others := slices.DeleteFunc(slices.Clone(running), func(s rex.SessionInfo) bool { return s.ID == self })
+	others := slices.DeleteFunc(running, func(s rex.SessionInfo) bool { return s.ID == self })
 	if len(others) == 0 {
 		return "", fmt.Errorf("only this pane runs %s: to mean it, name it .", ref)
 	}
@@ -316,7 +316,7 @@ func resolveTarget(ref, self string, sessions []rex.SessionInfo, pl *paneLayout)
 	switch {
 	case len(here) > 0:
 		return pl.nearest(self, here).ID, nil
-	case len(others) == 1 && tab == 0, len(others) == 1 && self == "":
+	case len(others) == 1 && (tab == 0 || self == ""):
 		return others[0].ID, nil
 	}
 	var text strings.Builder

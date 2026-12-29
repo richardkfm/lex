@@ -4,7 +4,7 @@ A terminal of tabs, split panes and sessions that outlive the app, after
 [Superlogical's Rex](https://www.superlogical.com/updates/public-testing-beginning)
 and forked from [GoRex](https://github.com/egoist/gorex) by EGOIST. Written in
 Go with [MyGo](https://mygo.egoist.dev)'s native UI and its terminal plugin
-(Ghostty's libghostty-vt). No webview, no cgo: one ~18 MB app, for Windows,
+(Ghostty's libghostty-vt). No webview, no cgo: one ~20 MB app, for Windows,
 Linux and macOS.
 
 [![A Claude Code session files a sub-issue in Linear and hands it with lex send to the Claude Code session in the pane below right, which takes it up, beside an Oscilloscope animation](docs/demo.gif)](docs/demo.mp4)

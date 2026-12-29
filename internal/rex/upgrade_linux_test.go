@@ -3,16 +3,21 @@ package rex
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var serverBuilds struct {
@@ -28,6 +33,7 @@ func buildServers(t *testing.T) (one, two string) {
 	b := &serverBuilds
 	b.once.Do(func() {
 		b.dir, b.err = os.MkdirTemp("", "lex-upgrade")
+		builtIn = append(builtIn, b.dir)
 		for _, v := range []string{"1.0.0", "2.0.0"} {
 			if b.err != nil {
 				return
@@ -437,6 +443,131 @@ func waitExited(t *testing.T, c *Client, sid string) (in SessionInfo) {
 	return in
 }
 
+// What a window types as servers take over from each other arrives in order,
+// but for what the server before had not read yet. The other panes make the
+// handover take its time.
+func TestUpgradeWhileTyping(t *testing.T) {
+	one, two := buildServers(t)
+	c := startServer(t, one)
+	create := func(script string) string {
+		t.Helper()
+		in, err := c.Create(CreateOptions{Command: []string{"/bin/sh", "-c", script}, Cols: 100, Rows: 30})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.ID
+	}
+	for range 6 {
+		id := create("seq 1 60000; echo filled; exec sleep 600")
+		stream := readAll(c.Stream(id, 100, 30))
+		defer stream.waitFor(t, 0, "filled")
+	}
+	got := filepath.Join(Dir(), "got")
+	reads := create("stty raw -echo; echo ready; exec cat > " + got)
+	untilShows(t, c, reads, "ready")
+	window := c.Stream(reads, 100, 30)
+	go io.Copy(io.Discard, window)
+
+	typed := 0
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for ; ; typed++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Millisecond):
+				fmt.Fprintf(window, "%d ", typed)
+			}
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	for i := range 8 {
+		if err := askUpgrade(t, []string{two, one}[i%2]); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	close(stop)
+	<-stopped
+	window.Write([]byte("end\n"))
+	var has []string
+	for range 200 {
+		b, _ := os.ReadFile(got)
+		if has = strings.Fields(string(b)); strings.HasSuffix(string(b), "end\n") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if len(has) == 0 || has[len(has)-1] != "end" {
+		t.Fatalf("the last typed did not arrive after %d", len(has))
+	}
+	last := -1
+	for _, h := range has[:len(has)-1] {
+		n, err := strconv.Atoi(h)
+		if err != nil || n <= last {
+			t.Fatalf("%q arrived after %d", h, last)
+		}
+		last = n
+	}
+	t.Logf("%d of %d arrived", len(has)-1, typed)
+}
+
+// A client that asks something as an upgrade begins does not keep that from
+// going on, and is answered once the server goes on after all.
+func TestUpgradeWhileAsking(t *testing.T) {
+	t.Setenv("LEX_DIR", t.TempDir())
+	Upgradable = true
+	defer func() { Upgradable = false }()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: SocketPath(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	lock, err := os.Create(filepath.Join(Dir(), "server.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	s := newServer(ln, lock, time.Now())
+	client, err := net.Dial("unix", SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.lines(conn, nil)
+	go s.handle(c)
+
+	// It passes its trial and is gone then, so that this process stays.
+	exe := filepath.Join(t.TempDir(), "gone")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nrm \"$0\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := make(chan error, 1)
+	go func() { upgraded <- s.upgrade(exe, nil, 0) }()
+	for gate.TryRLock() {
+		gate.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	// The upgrade waits for the one who accepts, whom the test stands in for.
+	client.Write([]byte(`{"id":1,"op":"list"}` + "\n"))
+	for len(c.parked) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	tell(s.parked, *holding.Load())
+	if err := <-upgraded; !errors.Is(err, unix.ENOENT) {
+		t.Errorf("the upgrade failed otherwise: %v", err)
+	}
+	client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if line, err := bufio.NewReader(client).ReadString('\n'); err != nil || !strings.Contains(line, `"id":1`) {
+		t.Errorf("the answer is %q: %v", line, err)
+	}
+}
+
 // All sessions ended while another server is to take over: they end, or
 // the server says that it did not.
 func TestShutdownWhileUpgrading(t *testing.T) {
@@ -471,6 +602,23 @@ func TestShutdownWhileUpgrading(t *testing.T) {
 				t.Fatalf("round %d: the server said that it ends, and goes on", i)
 			}
 		}
+	}
+}
+
+// A handover cut short is none, rather than one of no sessions whose lock
+// and socket are descriptor 0.
+func TestHandoverCutShort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "handover")
+	if err := os.WriteFile(path, []byte(`{"from":"/lex-server","sess`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY, 0) // takeHandover closes it
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(upgradeEnv, strconv.Itoa(fd))
+	if h := takeHandover(); h != nil {
+		t.Errorf("it was taken for %+v", h)
 	}
 }
 

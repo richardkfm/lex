@@ -179,7 +179,7 @@ func TestForward(t *testing.T) {
 	waitFor(t, tt, "the browser", func() bool { return len(tt.OpenedURLs()) == 1 })
 	opened := tt.OpenedURLs()[0]
 	f := hc.forward(port)
-	if want := "http://" + f.address() + "/a?b=c"; opened != want || f.local == port {
+	if want := "http://localhost:" + strconv.Itoa(f.local) + "/a?b=c"; opened != want || f.local == port {
 		t.Errorf("opened %s, want %s", opened, want)
 	}
 	if got := get(opened); got != "page /a?b=c" {
@@ -234,7 +234,7 @@ func TestForward(t *testing.T) {
 		f = hc.forward(port)
 		return f != nil && f.local != 0
 	})
-	if got := get("http://" + f.address() + "/again"); got != "page /again" {
+	if got := get("http://localhost:" + strconv.Itoa(f.local) + "/again"); got != "page /again" {
 		t.Errorf("after connecting again: %q", got)
 	}
 
@@ -245,7 +245,7 @@ func TestForward(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, "the port to close", func() bool { return hc.forward(port) == nil })
-	if got := get("http://" + f.address()); !strings.Contains(got, "refused") {
+	if got := get("http://localhost:" + strconv.Itoa(f.local)); !strings.Contains(got, "refused") {
 		t.Errorf("after Stop: %q", got)
 	}
 	if got := hostsFile().Forwards; len(got) != 0 {

@@ -17,6 +17,7 @@ package mux
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -43,6 +44,9 @@ const (
 	// window is how many bytes of a stream may be on their way, or wait
 	// for its reader.
 	window = 256 << 10
+	// maxKept is how much room a stream whose reader took all keeps for
+	// what comes next.
+	maxKept = 64 << 10
 )
 
 var (
@@ -61,6 +65,7 @@ type Session struct {
 	accept func(*Stream)
 
 	wmu sync.Mutex // one frame at a time
+	out []byte     // the frame being written, whose room the next takes
 
 	mu      sync.Mutex
 	streams map[uint32]*Stream
@@ -71,7 +76,7 @@ type Session struct {
 	// connection, so that two sides writing at once never both stop
 	// reading.
 	ctlMu  sync.Mutex
-	ctl    [][]byte
+	ctl    []frame
 	ctlSig chan struct{}
 
 	lastRead  atomic.Int64
@@ -123,7 +128,8 @@ func (s *Session) fail(err error) {
 	s.closeOnce.Do(func() {
 		s.err = err
 		close(s.done)
-		s.conn.Close()
+		// The streams end first: closing the connection may take a while,
+		// as it does for an ssh that hangs.
 		s.mu.Lock()
 		all := make([]*Stream, 0, len(s.streams))
 		for _, st := range s.streams {
@@ -136,6 +142,7 @@ func (s *Session) fail(err error) {
 			st.cond.Broadcast()
 			st.mu.Unlock()
 		}
+		s.conn.Close()
 	})
 }
 
@@ -159,7 +166,7 @@ func (s *Session) KeepAlive(interval, timeout time.Duration) {
 			return
 		}
 		if n%looks == 0 {
-			s.sendCtl(frame(framePing, 0, nil))
+			s.sendCtl(frame{framePing, 0, nil})
 		}
 	}
 }
@@ -176,7 +183,7 @@ func (s *Session) Open(target string) (*Stream, error) {
 	st := newStream(s, id, target)
 	s.streams[id] = st
 	s.mu.Unlock()
-	if err := s.write(frame(frameOpen, id, []byte(target))); err != nil {
+	if err := s.write(frame{frameOpen, id, []byte(target)}); err != nil {
 		return nil, err
 	}
 	return st, nil
@@ -194,23 +201,29 @@ func (s *Session) stream(id uint32) *Stream {
 	return s.streams[id]
 }
 
-func frame(typ byte, id uint32, p []byte) []byte {
-	f := make([]byte, headerSize+len(p))
-	f[0] = typ
-	binary.BigEndian.PutUint32(f[1:5], id)
-	binary.BigEndian.PutUint32(f[5:9], uint32(len(p)))
-	copy(f[headerSize:], p)
-	return f
+// frame is a frame to send: its type, stream and payload.
+type frame struct {
+	typ byte
+	id  uint32
+	p   []byte
+}
+
+// append adds the frame's bytes to b.
+func (f frame) append(b []byte) []byte {
+	b = binary.BigEndian.AppendUint32(append(b, f.typ), f.id)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(f.p)))
+	return append(b, f.p...)
 }
 
 // write writes a frame, waiting for the connection: not from the reading
 // goroutine, which sends with sendCtl.
-func (s *Session) write(f []byte) error {
+func (s *Session) write(f frame) error {
 	if err := s.Err(); err != nil {
 		return err
 	}
 	s.wmu.Lock()
-	_, err := s.conn.Write(f)
+	s.out = f.append(s.out[:0])
+	_, err := s.conn.Write(s.out)
 	s.wmu.Unlock()
 	if err != nil {
 		s.fail(err)
@@ -220,7 +233,7 @@ func (s *Session) write(f []byte) error {
 }
 
 // sendCtl has the writing goroutine of control frames write f.
-func (s *Session) sendCtl(f []byte) {
+func (s *Session) sendCtl(f frame) {
 	s.ctlMu.Lock()
 	s.ctl = append(s.ctl, f)
 	s.ctlMu.Unlock()
@@ -252,6 +265,7 @@ func (s *Session) writeCtl() {
 func (s *Session) read() {
 	r := bufio.NewReaderSize(s.conn, 64<<10)
 	var hdr [headerSize]byte
+	buf := make([]byte, maxPayload) // each payload is copied where it goes
 	for {
 		if _, err := io.ReadFull(r, hdr[:]); err != nil {
 			s.fail(err)
@@ -262,7 +276,7 @@ func (s *Session) read() {
 			s.fail(errProtocol)
 			return
 		}
-		p := make([]byte, n)
+		p := buf[:n]
 		if _, err := io.ReadFull(r, p); err != nil {
 			s.fail(err)
 			return
@@ -271,10 +285,14 @@ func (s *Session) read() {
 		switch typ {
 		case frameOpen:
 			if s.accept == nil {
-				s.sendCtl(frame(frameClose, id, []byte("mux: streams are not accepted")))
+				s.sendCtl(frame{frameClose, id, []byte("mux: streams are not accepted")})
 				continue
 			}
 			s.mu.Lock()
+			if s.Err() != nil {
+				s.mu.Unlock()
+				return // nothing would end the stream any more
+			}
 			_, taken := s.streams[id]
 			st := newStream(s, id, string(p))
 			if !taken {
@@ -300,7 +318,7 @@ func (s *Session) read() {
 				st.grant(int(binary.BigEndian.Uint32(p)))
 			}
 		case framePing:
-			s.sendCtl(frame(framePong, 0, nil))
+			s.sendCtl(frame{framePong, 0, nil})
 		}
 	}
 }
@@ -316,7 +334,7 @@ type Stream struct {
 	cond *sync.Cond
 	// buf is what came and was not read yet; consumed is what was read
 	// since the other side was last told to send more.
-	buf      []byte
+	buf      bytes.Buffer
 	consumed int
 	// sendWin is how many bytes may still be sent.
 	sendWin int
@@ -344,10 +362,10 @@ func (st *Stream) push(p []byte) bool {
 	if st.lclosed {
 		return true
 	}
-	if len(st.buf)+len(p) > window {
+	if st.buf.Len()+len(p) > window {
 		return false
 	}
-	st.buf = append(st.buf, p...)
+	st.buf.Write(p)
 	st.cond.Broadcast()
 	return true
 }
@@ -374,14 +392,14 @@ func (st *Stream) remoteClose(why string) {
 // was read, Read returns io.EOF, or the error it closed it with.
 func (st *Stream) Read(p []byte) (int, error) {
 	st.mu.Lock()
-	for len(st.buf) == 0 && !st.rclosed && !st.lclosed && st.dead == nil {
+	for st.buf.Len() == 0 && !st.rclosed && !st.lclosed && st.dead == nil {
 		st.cond.Wait()
 	}
 	switch {
 	case st.lclosed:
 		st.mu.Unlock()
 		return 0, ErrClosed
-	case len(st.buf) > 0:
+	case st.buf.Len() > 0:
 	case st.rclosed:
 		why := st.rerr
 		st.mu.Unlock()
@@ -394,10 +412,9 @@ func (st *Stream) Read(p []byte) (int, error) {
 		st.mu.Unlock()
 		return 0, err
 	}
-	n := copy(p, st.buf)
-	st.buf = st.buf[n:]
-	if len(st.buf) == 0 {
-		st.buf = nil
+	n, _ := st.buf.Read(p)
+	if st.buf.Len() == 0 && st.buf.Cap() > maxKept {
+		st.buf = bytes.Buffer{}
 	}
 	st.consumed += n
 	more := 0
@@ -408,7 +425,7 @@ func (st *Stream) Read(p []byte) (int, error) {
 	if more > 0 {
 		var b [4]byte
 		binary.BigEndian.PutUint32(b[:], uint32(more))
-		st.s.write(frame(frameWindow, st.id, b[:]))
+		st.s.write(frame{frameWindow, st.id, b[:]})
 	}
 	return n, nil
 }
@@ -436,7 +453,7 @@ func (st *Stream) Write(p []byte) (int, error) {
 		n := min(len(p), st.sendWin, maxPayload)
 		st.sendWin -= n
 		st.mu.Unlock()
-		if err := st.s.write(frame(frameData, st.id, p[:n])); err != nil {
+		if err := st.s.write(frame{frameData, st.id, p[:n]}); err != nil {
 			return written, err
 		}
 		written += n
@@ -464,13 +481,13 @@ func (st *Stream) CloseWithError(why string) error {
 	}
 	st.lclosed = true
 	rclosed := st.rclosed
-	st.buf = nil
+	st.buf = bytes.Buffer{}
 	st.cond.Broadcast()
 	st.mu.Unlock()
 	// Not waiting for the connection, which may hang: the app closes
 	// streams from its main thread. What was written before is on its way
 	// already, so the frame still comes after it.
-	st.s.sendCtl(frame(frameClose, st.id, []byte(why)))
+	st.s.sendCtl(frame{frameClose, st.id, []byte(why)})
 	if rclosed {
 		st.s.remove(st.id)
 	}

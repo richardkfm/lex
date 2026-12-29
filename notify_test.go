@@ -178,3 +178,51 @@ func TestNextWaiting(t *testing.T) {
 		t.Error("the waiting pane does not show in its zoomed tab")
 	}
 }
+
+// A tab that closes takes its panes' notifications and uploads with it, as
+// a pane that closes does.
+func TestCloseTabEndsItsNews(t *testing.T) {
+	a := newNoteApp(t, 2)
+	a.selectTab(1)
+	a.set(0, rex.StateBlocked, "")
+	a.want(t, "blocked", "Claude Code is waiting for you")
+	canceled := false
+	a.panes[0].uploads = []*upload{{cancel: func() { canceled = true }}}
+	a.closeTab(a.panes[0].Tab)
+	if len(a.back) != 1 || !canceled {
+		t.Errorf("took back %q, canceled the upload: %v", a.back, canceled)
+	}
+}
+
+// A program that goes on printing changes nothing a pane shows, so that the
+// polls leave the window alone; the pane still hears of it.
+func TestPrintingShowsNothingNew(t *testing.T) {
+	a := newNoteApp(t, 1)
+	a.set(0, rex.StateWorking, "")
+	a.poll()
+	in := a.infos[a.panes[0].SID]
+	in.Output, in.LastOutput, in.LastInput = in.Output+1, a.at, a.at
+	a.infos[in.ID] = in
+	if a.apply("", a.infos) {
+		t.Error("output alone redraws the window")
+	}
+	if got := a.panes[0].info; got.Output != in.Output || !got.LastInput.Equal(a.at) {
+		t.Errorf("the pane has %+v", got)
+	}
+}
+
+// A pane that comes into view drops the word for what its program is done
+// with, and shows so.
+func TestSeenStatusShows(t *testing.T) {
+	a := newNoteApp(t, 2)
+	a.selectTab(1)
+	a.set(0, rex.StateDone, "")
+	a.poll()
+	if a.apply("", a.infos) {
+		t.Error("a status that did not change shows anew")
+	}
+	a.selectTab(0)
+	if !a.apply("", a.infos) || a.panes[0].info.Status != nil {
+		t.Errorf("seen, the pane still shows %v", a.panes[0].info.Status)
+	}
+}

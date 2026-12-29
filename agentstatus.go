@@ -17,11 +17,10 @@ import (
 // reported is what the pane's program says it does, or nil. The server
 // forgets what one that ended said, but for that it is done or failed.
 func (p *Pane) reported() *rex.ProgramStatus {
-	st := p.info.Status
-	if st == nil || p.info.Exited {
+	if p.info.Exited {
 		return nil
 	}
-	return st
+	return p.info.Status
 }
 
 // urgency orders statuses by how much they need the user: the one of a
@@ -108,7 +107,8 @@ func statusMark(k *colors, st status) ui.Element {
 	return e
 }
 
-// shownHost is the host of the active tab, "" for this machine.
+// shownHost is the host of the active tab, which new tabs and panes open
+// on too, "" for this machine.
 func (a *App) shownHost() string {
 	if t := a.tab(); t != nil {
 		return t.Host

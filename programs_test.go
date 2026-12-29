@@ -22,3 +22,18 @@ func TestCLIProgramNames(t *testing.T) {
 		}
 	}
 }
+
+// The palette finds the letters typed in order, those beyond ASCII too.
+func TestFuzzy(t *testing.T) {
+	for _, tc := range []struct {
+		s, q string
+		want bool
+	}{
+		{"split right", "spr", true}, {"split right", "rs", false},
+		{"büro über", "bü", true}, {"büro über", "büü", true}, {"šum", "a", false},
+	} {
+		if got := fuzzy(tc.s, tc.q); got != tc.want {
+			t.Errorf("fuzzy(%q, %q) = %v", tc.s, tc.q, got)
+		}
+	}
+}

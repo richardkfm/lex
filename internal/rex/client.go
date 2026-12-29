@@ -79,9 +79,7 @@ func ConnectWith(o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := newClient(conn)
-	c.dial, c.reconnect, c.onStatus = o.Dial, o.Reconnect, o.OnStatus
-	return c, nil
+	return newClient(conn, o), nil
 }
 
 // Connect connects to the server, starting one in the background when
@@ -91,7 +89,7 @@ func Connect() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn), nil
+	return newClient(conn, Options{Dial: localDial}), nil
 }
 
 // dialServer connects to the server's socket, starting a server in the
@@ -133,13 +131,14 @@ func Dial() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn), nil
+	return newClient(conn, Options{Dial: localDial}), nil
 }
 
-func newClient(conn net.Conn) *Client {
+func newClient(conn net.Conn, o Options) *Client {
 	c := &Client{
-		conn: conn, dial: localDial, pending: map[int64]chan Response{},
-		up: make(chan struct{}), stop: make(chan struct{}), closed: make(chan struct{}),
+		conn: conn, dial: o.Dial, reconnect: o.Reconnect, onStatus: o.OnStatus,
+		pending: map[int64]chan Response{},
+		up:      make(chan struct{}), stop: make(chan struct{}), closed: make(chan struct{}),
 	}
 	close(c.up)
 	go c.read(conn)
@@ -201,15 +200,18 @@ func (c *Client) Closed() <-chan struct{} { return c.closed }
 
 // Online tells whether the client is connected, rather than connecting
 // again.
-func (c *Client) Online() bool {
+func (c *Client) Online() bool { return c.online() != nil }
+
+// online returns up while the client is connected, which is another for
+// each connection it has, or nil.
+func (c *Client) online() chan struct{} {
 	c.mu.Lock()
-	up := c.up
-	c.mu.Unlock()
+	defer c.mu.Unlock()
 	select {
-	case <-up:
-		return true
+	case <-c.up:
+		return c.up
 	default:
-		return false
+		return nil
 	}
 }
 
@@ -240,6 +242,7 @@ func (c *Client) waitOnline() error {
 func (c *Client) read(conn net.Conn) {
 	for {
 		err := c.readConn(conn)
+		conn.Close() // or the link to another machine keeps its lost stream
 		select {
 		case <-c.stop:
 		default:
@@ -306,14 +309,15 @@ func (c *Client) redial() net.Conn {
 			return nil
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, 5*time.Second)
+		// Soon again: a link that had to log in is up without a word.
+		wait = min(wait*2, time.Second)
 	}
 }
 
 // readConn reads the responses of conn until it fails, and then fails
 // the requests waiting.
 func (c *Client) readConn(conn net.Conn) error {
-	r := bufio.NewReaderSize(conn, 1<<20)
+	r := bufio.NewReaderSize(conn, 64<<10) // longer lines take more
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
@@ -536,8 +540,9 @@ func (c *Client) Close() error {
 // session lives, as when the server dropped it for reading too slowly, it
 // attaches again, once the client connected again if that lost its
 // connection too: it resets the terminal, which the session's screen is
-// drawn on anew, and what is typed meanwhile is dropped rather than typed
-// late.
+// drawn on anew. What is typed meanwhile is dropped rather than typed late,
+// if the client lost its connection; else, as when another server took the
+// place of the session's, the stream attaches again at once, and types it.
 type Stream struct {
 	c        *Client
 	sid      string
@@ -552,6 +557,11 @@ type Stream struct {
 	// again.
 	attached bool
 	replay   []byte
+	// held is what was typed since the stream's connection ended, first at
+	// heldAt, when the client's connection was heldOn (Client.up).
+	held   []byte
+	heldAt time.Time
+	heldOn chan struct{}
 	// lost tells that the stream ended with the connection to the server
 	// rather than with its session.
 	lost bool
@@ -587,11 +597,17 @@ func (c *Client) Stream(sid string, cols, rows int) *Stream {
 
 // dialAttach connects to the server and attaches to the session.
 func (s *Stream) dialAttach(cols, rows int) (net.Conn, error) {
-	conn, err := s.c.dial()
+	return s.c.open(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
+}
+
+// open makes a connection of its own to the server for what first, its
+// first line, asks, and returns it once the server agreed.
+func (c *Client) open(first any) (net.Conn, error) {
+	conn, err := c.dial()
 	if err != nil {
 		return nil, err
 	}
-	b, _ := json.Marshal(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
+	b, _ := json.Marshal(first)
 	if _, err = conn.Write(append(b, '\n')); err == nil {
 		err = readOK(conn)
 	}
@@ -702,6 +718,11 @@ func (s *Stream) again() bool {
 			continue
 		}
 		s.mu.Lock()
+		for p := s.takeHeld(); len(p) > 0; p = s.takeHeld() {
+			s.mu.Unlock()
+			conn.Write(p) // before what Write is given once it has conn
+			s.mu.Lock()
+		}
 		if s.closed {
 			s.mu.Unlock()
 			conn.Close()
@@ -714,6 +735,39 @@ func (s *Stream) again() bool {
 		go s.sync() // the terminal may have another size since
 		return true
 	}
+}
+
+// What is typed while a stream attaches again is held for so long, and so
+// much of it, that it is neither typed late nor fills a connection.
+const (
+	maxHeldTime = 5 * time.Second
+	maxHeld     = 64 << 10
+)
+
+// hold keeps p, typed while the stream has no connection, until it attached
+// again, if the client has its own. s.mu is held.
+func (s *Stream) hold(p []byte) {
+	on := s.c.online()
+	if on == nil {
+		return
+	}
+	if on != s.heldOn || len(s.held) == 0 {
+		s.held, s.heldAt, s.heldOn = nil, time.Now(), on
+	}
+	if s.held = append(s.held, p...); len(s.held) > maxHeld {
+		s.held, s.heldAt = s.held[:maxHeld], time.Time{} // all of a paste, or none
+	}
+}
+
+// takeHeld returns what is still to be typed of what hold kept: nothing
+// once the client lost its connection. s.mu is held.
+func (s *Stream) takeHeld() []byte {
+	p := s.held
+	s.held = nil
+	if s.heldOn != s.c.online() || time.Since(s.heldAt) > maxHeldTime {
+		return nil
+	}
+	return p
 }
 
 func liveSession(infos []SessionInfo, sid string) bool {
@@ -739,7 +793,7 @@ func (s *Stream) sync() error {
 	return s.c.Resize(s.sid, cols, rows)
 }
 
-// readOK reads the server's answer to an attach, a byte at a time so as
+// readOK reads the server's answer to open, a byte at a time so as
 // to read nothing past it.
 func readOK(conn net.Conn) error {
 	var line []byte
@@ -829,18 +883,30 @@ func (s *Stream) Lost() bool {
 	return s.lost
 }
 
-// Write types p into the session. It is dropped while the stream attaches
-// again.
+// Write types p into the session, or once the stream attached again, if
+// that is soon.
 func (s *Stream) Write(p []byte) (int, error) {
 	s.mu.Lock()
-	conn, attached, closed := s.conn, s.attached, s.closed
-	s.mu.Unlock()
-	if attached && !closed {
-		if conn != nil {
-			conn.Write(p)
+	if s.attached && !s.closed {
+		defer s.mu.Unlock()
+		rest, ended := p, net.Conn(nil)
+		for !s.closed {
+			conn := s.conn
+			if conn == nil || conn == ended { // which Read has yet to see
+				s.hold(rest)
+				break
+			}
+			s.mu.Unlock()
+			n, err := conn.Write(rest)
+			s.mu.Lock()
+			if err == nil {
+				break
+			}
+			rest, ended = rest[n:], conn
 		}
 		return len(p), nil
 	}
+	s.mu.Unlock()
 	conn, err := s.wait()
 	if err != nil {
 		return 0, err

@@ -141,9 +141,6 @@ func (s *session) held(under bool) heldSession {
 	return h
 }
 
-// showAlternate shows a cleared alternate screen.
-const showAlternate = "\x1b[?1049h\x1b[H\x1b[2J"
-
 // unswitch shows the full-screen program's screen again.
 func (s *session) unswitch(h *heldSession) {
 	if h.Under != nil {
@@ -153,7 +150,8 @@ func (s *session) unswitch(h *heldSession) {
 	}
 }
 
-// restore makes the session h was, which does not run yet.
+// restore makes the session h was, which does not run yet. It returns it
+// with an error too, as its terminal closes once nothing holds it.
 func (h *heldSession) restore() (*session, error) {
 	s := &session{
 		id: h.ID, shell: h.Shell, created: h.Created, p: adoptPTY(h.FD, h.PID),
@@ -174,7 +172,7 @@ func (h *heldSession) restore() (*session, error) {
 		st.resume = &resumeReport{pid: h.ResumePID, time: h.ResumeTime, record: h.Resumes}
 	}
 	if err := s.emulate(); err != nil {
-		return nil, fmt.Errorf("the screen of pane %s: %w", h.ID, err)
+		return s, fmt.Errorf("the screen of pane %s: %w", h.ID, err)
 	}
 	if h.Exited && !s.kept() {
 		s.vt.Close()
@@ -211,17 +209,6 @@ func TryHandover(r io.Reader) error {
 		s.vt.Close()
 	}
 	return nil
-}
-
-// all returns the sessions, in order.
-func (s *Server) all() []*session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var all []*session
-	for _, id := range s.order {
-		all = append(all, s.sessions[id])
-	}
-	return all
 }
 
 // upgrade puts the server exe in place of this one, for the request id of
@@ -264,26 +251,27 @@ func (s *Server) upgrade(exe string, by *lineConn, id int64) error {
 
 	// Whoever reads stops at a deadline that is over.
 	type reader struct {
-		deadline     func(time.Time) error
-		parked, gone chan struct{}
+		deadline func(time.Time) error
+		parked   chan chan struct{}
+		gone     chan struct{}
 	}
 	var readers []reader
 	hold := func(r reader) {
-		select {
-		case <-r.parked: // of an upgrade that failed
-		default:
-		}
 		readers = append(readers, r)
 		r.deadline(time.Unix(1, 0))
 	}
 	settle := func(from int) error {
 		over := time.After(time.Until(end))
 		for _, r := range readers[from:] {
-			select {
-			case <-r.parked:
-			case <-r.gone:
-			case <-over:
-				return errors.New("it is too busy: try again later")
+			for still := true; still; {
+				select {
+				case by := <-r.parked:
+					still = by != thaw // but for an upgrade that failed
+				case <-r.gone:
+					still = false
+				case <-over:
+					return errors.New("it is too busy: try again later")
+				}
 			}
 		}
 		return nil
@@ -444,7 +432,7 @@ func takeHandover() *handover {
 	f := os.NewFile(uintptr(fd), "handover")
 	defer f.Close()
 	h := &handover{}
-	if _, err := f.Seek(0, io.SeekStart); err == nil {
+	if _, err = f.Seek(0, io.SeekStart); err == nil {
 		err = json.NewDecoder(f).Decode(h)
 	}
 	if err != nil {
@@ -532,12 +520,12 @@ func (h *handover) restore() (*Server, []*session, error) {
 	var all []*session
 	for i := range h.Sessions {
 		ss, err := h.Sessions[i].restore()
+		all = append(all, ss)
 		if err != nil {
 			return s, all, err
 		}
 		s.sessions[ss.id] = ss
 		s.order = append(s.order, ss.id)
-		all = append(all, ss)
 	}
 	return s, all, nil
 }

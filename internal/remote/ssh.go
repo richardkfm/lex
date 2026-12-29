@@ -38,9 +38,9 @@ type process struct {
 	err    error // how it exited, once stopped
 }
 
-// start runs script with sh on the machine. stdin, when not nil, is
-// what the script reads; otherwise the process's in is a pipe to it.
-func (l *Link) start(script string, stdin io.Reader) (*process, error) {
+// start runs script with sh on the machine; the process's in is a pipe to
+// it.
+func (l *Link) start(script string) (*process, error) {
 	name, args := sshCommand()
 	l.mu.Lock()
 	asks, identity, fresh := l.tryAsks, l.identity, l.fresh
@@ -79,9 +79,7 @@ func (l *Link) start(script string, stdin io.Reader) (*process, error) {
 	// not wait for that.
 	cmd.WaitDelay = waitDelay
 	var err error
-	if stdin != nil {
-		cmd.Stdin = stdin
-	} else if p.in, err = cmd.StdinPipe(); err != nil {
+	if p.in, err = cmd.StdinPipe(); err != nil {
 		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
@@ -110,12 +108,11 @@ func (l *Link) avoidMaster(on bool) {
 // stop ends the process, if it runs, and waits for it.
 func (p *process) stop() error {
 	p.once.Do(func() {
-		if p.in != nil {
-			p.in.Close()
-		}
+		// Before the pipe closes, which may wait for a write on Windows.
+		kill := time.AfterFunc(killDelay, func() { p.cmd.Process.Kill() })
+		p.in.Close()
 		// Asked to end, ssh ends its ProxyJump's or ProxyCommand's too.
 		terminate(p.cmd.Process)
-		kill := time.AfterFunc(killDelay, func() { p.cmd.Process.Kill() })
 		p.err = exitError(p.cmd.Wait())
 		kill.Stop()
 	})
@@ -126,11 +123,9 @@ func (p *process) stop() error {
 // ended, but not for long.
 func (p *process) wait() error {
 	p.once.Do(func() {
-		if p.in != nil {
-			p.in.Close()
-		}
 		kill := time.AfterFunc(endDelay, func() { p.cmd.Process.Kill() })
 		defer kill.Stop()
+		p.in.Close()
 		p.err = exitError(p.cmd.Wait())
 	})
 	return p.err
@@ -204,13 +199,15 @@ func (l *Link) marker(p *process, left time.Duration) (string, error) {
 	go func() {
 		read := 0
 		for read < 64<<10 {
-			line, err := p.out.ReadString('\n')
-			read += len(line)
-			if line = strings.TrimSpace(line); strings.HasPrefix(line, "lex-") {
+			// A line longer than the reader's buffer comes in parts, so
+			// that one without an end takes no memory without end.
+			b, err := p.out.ReadSlice('\n')
+			read += len(b)
+			if line := strings.TrimSpace(string(b)); strings.HasPrefix(line, "lex-") {
 				ch <- result{line, nil}
 				return
 			}
-			if err != nil {
+			if err != nil && err != bufio.ErrBufferFull {
 				ch <- result{"", err}
 				return
 			}
@@ -250,7 +247,7 @@ func (l *Link) connect() (*mux.Session, *process, error) {
 	if err != nil {
 		return nil, nil, &stopError{err: err}
 	}
-	p, err := l.start(probeScript(srv), nil)
+	p, err := l.start(probeScript(srv))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -350,7 +347,7 @@ func (l *Link) install(p *process, arch, machine string) error {
 			need: &Need{Arch: arch},
 		}
 	}
-	if b.fetch != nil && !download && !b.cached(l.o.Cache) {
+	if b.fetch != nil && !download && b.cached(l.o.Cache) == nil {
 		return &stopError{
 			err:  fmt.Errorf("%s is a Linux %s machine: Lex downloads its server for it once you allow it", l.host, machine),
 			need: &Need{Arch: arch, URL: b.fetch.URL, Size: b.fetch.Size},
@@ -384,7 +381,7 @@ func (l *Link) install(p *process, arch, machine string) error {
 		err = fmt.Errorf("answered %q", m)
 	}
 	err = p.failed(err)
-	if p.cmd.ProcessState != nil && p.cmd.ProcessState.ExitCode() == exitNoRun {
+	if p.cmd.ProcessState.ExitCode() == exitNoRun {
 		return &stopError{err: fmt.Errorf("Lex's server does not run on %s: %w", l.host, err)}
 	}
 	return fmt.Errorf("putting Lex's server on %s: %w", l.host, err)

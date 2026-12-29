@@ -38,9 +38,6 @@ type forward struct {
 	tunnel  *tunnel
 }
 
-// address is where the port is reached here.
-func (f *forward) address() string { return "localhost:" + strconv.Itoa(f.local) }
-
 // openPort opens a host's port here, unless it is, remembers it, and then
 // runs ready, if set, with the port it has here.
 func (a *App) openPort(host string, port int, ready func(local int)) {
@@ -484,12 +481,12 @@ func (a *App) portsPanel(hc *hostConn) {
 	if a.ctx != nil {
 		a.watchPorts(hc)
 	}
-	faint := s.TextColor(func() s.Color { return a.k().textFaint })
+	faint := a.faintColor()
 	note := func(text func() string) {
 		ui.Text(text).Style(s.FontSize(11.5), s.LineHeight(1.35), faint)
 	}
 	ui.Column().Style(s.Gap(6)).Children(func() {
-		ui.Text("Ports").Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(func() s.Color { return a.k().text }))
+		ui.Text("Ports").Style(s.FontSize(12.5), s.FontWeight(600), a.textColor())
 		ui.Show(func() bool { a.watch(); return len(hc.portRows()) > 0 }, func() {
 			ui.ScrollView().Style(s.MaxHeight(190), s.Gap(4)).Role(ui.RoleList).Label("Ports").Children(func() {
 				ui.For(func() []int {
@@ -560,10 +557,10 @@ func (a *App) portLine(hc *hostConn, port int) {
 			return a.k().sep
 		}))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(title).Style(s.FontSize(12.5), s.SingleLine(true), s.TextColor(func() s.Color { return a.k().text }))
+			ui.Text(title).Style(s.FontSize(12.5), s.SingleLine(true), a.textColor())
 			ui.Show(func() bool { return row().detail(hc.hello.Host.Home, hc.portsKnown) != "" }, func() {
 				ui.Text(func() string { return row().detail(hc.hello.Host.Home, hc.portsKnown) }).
-					Style(s.FontSize(11), s.SingleLine(true), s.TextColor(func() s.Color { return a.k().textFaint }))
+					Style(s.FontSize(11), s.SingleLine(true), a.faintColor())
 			})
 		})
 		ui.Show(func() bool { return row().fwd != nil }, func() {

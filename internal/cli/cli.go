@@ -28,6 +28,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -206,29 +207,20 @@ func cliArgs(args []string, bools, values []string) (flags map[string]string, re
 			name = "lines" // its short name, so that the last one counts
 		}
 		switch {
-		case contains(bools, name) && !hasValue:
+		case slices.Contains(bools, name) && !hasValue:
 			flags[name] = "true"
-		case contains(values, name) && hasValue:
+		case slices.Contains(values, name) && hasValue:
 			flags[name] = value
-		case contains(values, name) && i+1 < len(args):
+		case slices.Contains(values, name) && i+1 < len(args):
 			i++
 			flags[name] = args[i]
-		case contains(values, name):
+		case slices.Contains(values, name):
 			return nil, nil, fmt.Errorf("%s needs a value", a)
 		default:
 			return nil, nil, fmt.Errorf("no option %s (see --help)", a)
 		}
 	}
 	return flags, rest, nil
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // paneRef returns the ID of the session of the pane a command names, from
@@ -238,7 +230,7 @@ func paneRef(c *rex.Client, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return resolvePane(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c, sessions))
+	return resolvePane(ref, self(), sessions, loadLayout(c, sessions))
 }
 
 // targetRef is paneRef for a command that types into the pane or closes it
@@ -248,7 +240,7 @@ func targetRef(c *rex.Client, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return resolveTarget(ref, os.Getenv("LEX_SESSION"), sessions, loadLayout(c, sessions))
+	return resolveTarget(ref, self(), sessions, loadLayout(c, sessions))
 }
 
 // typed is the result of typing into a pane: of one that waits for the user,
@@ -293,14 +285,14 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	if len(rest) > 0 {
-		return fmt.Errorf("list takes no arguments")
+		return errors.New("list takes no arguments")
 	}
 	sessions, err := c.List()
 	if err != nil {
 		return err
 	}
 	pl := loadLayout(c, sessions)
-	self := os.Getenv("LEX_SESSION")
+	self := self()
 	if flags["json"] != "" {
 		type pane struct {
 			rex.SessionInfo
@@ -314,9 +306,7 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 			panes[i] = pane{SessionInfo: s, Name: ProgramName(s.Program), Tab: pl.panes[s.ID].tab,
 				Where: pl.where(self, s.ID), Self: s.ID == self}
 		}
-		e := json.NewEncoder(out)
-		e.SetIndent("", "  ")
-		return e.Encode(panes)
+		return writeJSON(out, panes)
 	}
 	rows := [][]string{{"PANE", "TAB", "PROGRAM", "STATE", "DIR"}}
 	if self != "" {
@@ -341,6 +331,13 @@ func cliList(c *rex.Client, args []string, out io.Writer) error {
 		rows = append(rows, append(row, programLabel(s), paneState(s), tildePath(s.Dir)))
 	}
 	return writeTable(out, rows)
+}
+
+// writeJSON writes what a command prints with --json.
+func writeJSON(out io.Writer, v any) error {
+	e := json.NewEncoder(out)
+	e.SetIndent("", "  ")
+	return e.Encode(v)
 }
 
 // writeTable writes rows with their columns lined up, two spaces apart.
@@ -472,9 +469,7 @@ func cliCapture(c *rex.Client, args []string, out io.Writer) error {
 		return err
 	}
 	if flags["json"] != "" {
-		e := json.NewEncoder(out)
-		e.SetIndent("", "  ")
-		return e.Encode(cp)
+		return writeJSON(out, cp)
 	}
 	_, err = io.WriteString(out, cp.Text)
 	return err

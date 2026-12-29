@@ -131,15 +131,19 @@ func (a *App) retryHost(name string) {
 	}
 }
 
-// tickUntil redraws every second until t, for the seconds a waiting
-// host's panes count down.
-func (a *App) tickUntil(t time.Time) {
-	if a.ctx == nil || !time.Now().Before(t) {
+// countDown redraws every second until a waiting host's link tries again,
+// for the seconds its panes count down.
+func (a *App) countDown(hc *hostConn) {
+	at := hc.status.RetryAt
+	if a.ctx == nil || !time.Now().Before(at) {
 		return
 	}
 	a.ctx.After(time.Second, func() {
+		if a.hosts[hc.name] != hc || hc.status.State != remote.Waiting || !hc.status.RetryAt.Equal(at) {
+			return // it waits no more, or for another try
+		}
 		a.touch()
-		a.tickUntil(t)
+		a.countDown(hc)
 	})
 }
 
@@ -169,60 +173,58 @@ func (a *App) hostOverlay(p *Pane) {
 // can be done.
 func (a *App) hostStateBox(p *Pane) {
 	ui.Column().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-		{
-			text := func() string {
-				a.watch()
-				if p.failed != "" {
-					return "Lex could not start a session on " + p.host + ": " + p.failed
-				}
-				_, sentence, ok := a.hostState(p.host)
-				if ok {
-					return "Starting a session on " + p.host + "…"
-				}
-				return sentence
+		text := func() string {
+			a.watch()
+			if p.failed != "" {
+				return "Lex could not start a session on " + p.host + ": " + p.failed
 			}
-			ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), s.TextColor(func() s.Color { return a.k().textMuted }))
-			ui.Text(text).Style(s.FontSize(12.5), s.MaxWidth(420), s.LineHeight(1.4), s.TextAlign(s.Center),
-				s.TextColor(func() s.Color { return a.k().text.Alpha(0.85) }))
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				need := func() *remote.Need {
-					a.watch()
-					if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped {
-						return hc.status.Need
-					}
-					return nil
-				}
-				ui.Show(func() bool { n := need(); return n != nil && n.URL != "" && !n.Failed }, func() {
-					a.textButton("Download").OnClick(a.act(func() { a.downloadServer(p.host) }))
-				})
-				ui.Show(func() bool { return need() != nil }, func() {
-					a.textButton("Choose File…").OnClick(a.act(func() { a.chooseServer(p.host) }))
-				})
-				ui.Show(func() bool {
-					a.watch()
-					hc := a.hosts[p.host]
-					if n := need(); n != nil && n.URL != "" && !n.Failed {
-						return false // Download goes on
-					}
-					return hc != nil && (hc.status.State == remote.Waiting || hc.status.State == remote.Stopped)
-				}, func() {
-					a.textButton("Reconnect").OnClick(a.act(func() { a.retryHost(p.host) }))
-				})
-				auth := func() *remote.Status {
-					a.watch()
-					if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped && hc.status.Auth {
-						return &hc.status
-					}
-					return nil
-				}
-				ui.Show(func() bool { return auth() != nil }, func() {
-					a.textButton("Log In").OnClick(a.act(func() { a.logIn(p.host) }))
-				})
-				ui.Show(func() bool { st := auth(); return st != nil && st.Interactive && !st.Asked }, func() {
-					a.textButton("Log In in a Terminal…").OnClick(a.act(func() { a.loginHost(p.host) }))
-				})
-			})
+			_, sentence, ok := a.hostState(p.host)
+			if ok {
+				return "Starting a session on " + p.host + "…"
+			}
+			return sentence
 		}
+		ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), a.mutedColor())
+		ui.Text(text).Style(s.FontSize(12.5), s.MaxWidth(420), s.LineHeight(1.4), s.TextAlign(s.Center),
+			s.TextColor(func() s.Color { return a.k().text.Alpha(0.85) }))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			need := func() *remote.Need {
+				a.watch()
+				if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped {
+					return hc.status.Need
+				}
+				return nil
+			}
+			ui.Show(func() bool { n := need(); return n != nil && n.URL != "" && !n.Failed }, func() {
+				a.textButton("Download").OnClick(a.act(func() { a.downloadServer(p.host) }))
+			})
+			ui.Show(func() bool { return need() != nil }, func() {
+				a.textButton("Choose File…").OnClick(a.act(func() { a.chooseServer(p.host) }))
+			})
+			ui.Show(func() bool {
+				a.watch()
+				hc := a.hosts[p.host]
+				if n := need(); n != nil && n.URL != "" && !n.Failed {
+					return false // Download goes on
+				}
+				return hc != nil && (hc.status.State == remote.Waiting || hc.status.State == remote.Stopped)
+			}, func() {
+				a.textButton("Reconnect").OnClick(a.act(func() { a.retryHost(p.host) }))
+			})
+			auth := func() *remote.Status {
+				a.watch()
+				if hc := a.hosts[p.host]; hc != nil && hc.status.State == remote.Stopped && hc.status.Auth {
+					return &hc.status
+				}
+				return nil
+			}
+			ui.Show(func() bool { return auth() != nil }, func() {
+				a.textButton("Log In").OnClick(a.act(func() { a.logIn(p.host) }))
+			})
+			ui.Show(func() bool { st := auth(); return st != nil && st.Interactive && !st.Asked }, func() {
+				a.textButton("Log In in a Terminal…").OnClick(a.act(func() { a.loginHost(p.host) }))
+			})
+		})
 	})
 }
 
@@ -307,39 +309,19 @@ func (a *App) remotePanel(name string) {
 	if hc != nil && hc.client != nil {
 		h = hc.hello.Host
 	}
-	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Box().Style(s.Width(38), s.Height(38), s.Radius(6), s.Background(k.tile), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Icon(icon("network-workgroup")).Style(s.Width(22), s.Height(22), s.TextColor(k.tileFg))
-		})
-		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(hostLabel(name)).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				dot := k.attention
-				if ok {
-					dot = k.busy
-				}
-				ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(dot))
-				where := "over ssh"
-				if hostLabel(name) != name {
-					where = name + " · over ssh"
-				}
-				if h.Name != "" && h.Name != name {
-					where = h.Name + " · " + where
-				}
-				ui.Text(where+" · "+strings.ToLower(word)).Style(s.FontSize(12), s.TextColor(k.textFaint), s.SingleLine(true))
-			})
-		})
-	})
-	ui.Divider()
-	row := func(label, value string) {
-		if value == "" {
-			return
-		}
-		ui.Row().Style(s.Gap(12)).Children(func() {
-			ui.Text(label).Style(s.FontSize(12.5), s.TextColor(k.textFaint), s.Width(78))
-			ui.Text(value).Style(s.FontSize(12.5), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-		})
+	dot := k.attention
+	if ok {
+		dot = k.busy
 	}
+	where := "over ssh"
+	if hostLabel(name) != name {
+		where = name + " · over ssh"
+	}
+	if h.Name != "" && h.Name != name {
+		where = h.Name + " · " + where
+	}
+	hostHead(k, "network-workgroup", hostLabel(name), dot, where+" · "+strings.ToLower(word))
+	ui.Divider()
 	sessions := 0
 	for _, t := range a.tabs {
 		if t.Host == name {
@@ -347,18 +329,12 @@ func (a *App) remotePanel(name string) {
 		}
 	}
 	ui.Column().Style(s.Gap(7)).Children(func() {
-		row("Model", h.Model)
-		row("Chip", h.Chip)
-		if h.Memory > 0 {
-			row("Memory", fmt.Sprintf("%d GB", h.Memory>>30))
-		}
-		row("System", h.OS)
-		row("User", h.User)
+		hostRows(k, h)
 		if hc != nil && hc.client != nil {
-			row("Server", fmt.Sprintf("pid %d · up %s", hc.hello.PID, roundDur(time.Since(hc.hello.Started))))
+			infoRow(k, "Server", fmt.Sprintf("pid %d · up %s", hc.hello.PID, roundDur(time.Since(hc.hello.Started))))
 		}
-		row("Sessions", fmt.Sprintf("%d open here", sessions))
-		row("Agents", a.agentsLine(name))
+		infoRow(k, "Sessions", fmt.Sprintf("%d open here", sessions))
+		infoRow(k, "Agents", a.agentsLine(name))
 	})
 	if hc != nil && hc.usable() {
 		ui.Divider()
@@ -386,5 +362,17 @@ func (a *App) remotePanel(name string) {
 			a.hostOpen.Set(false)
 			a.disconnectHost(name)
 		}))
+	})
+}
+
+// hostRow is a line of a host's popover on something Lex has there: what
+// it is, how it stands, and the buttons for it.
+func (a *App) hostRow(title string, state func() string, buttons func()) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(600), a.textColor())
+			ui.Text(state).Style(s.FontSize(11.5), s.LineHeight(1.35), a.faintColor())
+		})
+		buttons()
 	})
 }

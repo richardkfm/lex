@@ -34,21 +34,24 @@ var holding atomic.Pointer[chan struct{}]
 
 // park tells whether a read failed with err only because an upgrade
 // stopped it. It tells parked, and returns once the server goes on.
-func park(err error, parked chan struct{}) bool {
+func park(err error, parked chan chan struct{}) bool {
 	h := holding.Load()
 	if h == nil || !errors.Is(err, os.ErrDeadlineExceeded) {
 		return false
 	}
-	tell(parked)
+	tell(parked, *h)
 	<-*h
 	return true
 }
 
-func tell(parked chan struct{}) {
+// tell tells parked that its one reader stopped for the upgrade thaw, in
+// place of one before that failed and no longer asked.
+func tell(parked chan chan struct{}, thaw chan struct{}) {
 	select {
-	case parked <- struct{}{}:
+	case <-parked:
 	default:
 	}
+	parked <- thaw
 }
 
 // lineConn is a connection that sends requests, a line each.
@@ -57,20 +60,15 @@ type lineConn struct {
 	r    *bufio.Reader
 	// unread is what it sent and no one took, once it parked.
 	unread []byte
-	parked chan struct{}
+	parked chan chan struct{}
 	gone   chan struct{} // closed once it sends no more lines
 	once   sync.Once
 }
 
 // lines follows a connection, which sent read already.
 func (s *Server) lines(conn net.Conn, read []byte) *lineConn {
-	var r *bufio.Reader
-	if len(read) > 0 {
-		r = bufio.NewReaderSize(&readFirst{read, conn}, 64<<10)
-	} else {
-		r = bufio.NewReaderSize(conn, 64<<10)
-	}
-	c := &lineConn{conn: conn, r: r, parked: make(chan struct{}, 1), gone: make(chan struct{})}
+	r := bufio.NewReaderSize(&readFirst{read, conn}, 64<<10)
+	c := &lineConn{conn: conn, r: r, parked: make(chan chan struct{}, 1), gone: make(chan struct{})}
 	s.mu.Lock()
 	s.conns[c] = struct{}{}
 	s.mu.Unlock()
@@ -119,7 +117,7 @@ func (c *lineConn) enter(line []byte) {
 		h := holding.Load()
 		rest, _ := c.r.Peek(c.r.Buffered())
 		c.unread = slices.Concat(line, rest)
-		tell(c.parked)
+		tell(c.parked, *h)
 		<-*h
 	}
 }

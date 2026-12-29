@@ -109,7 +109,7 @@ type Options struct {
 	// AuthorizeKey put on the machine.
 	Identity string
 	// OnStatus, when set, is called as the link's status changes, from
-	// the link's goroutine.
+	// the link's goroutines, one change after the other.
 	OnStatus func(Status)
 }
 
@@ -140,6 +140,9 @@ var ErrClosed = errors.New("remote: the link is closed")
 type Link struct {
 	host string
 	o    Options
+
+	// telling has the app told of the status's changes in their order.
+	telling sync.Mutex
 
 	mu      sync.Mutex
 	bundles map[string]*bundle
@@ -193,9 +196,6 @@ func checkHost(host string) error {
 	}
 	return nil
 }
-
-// Host returns the destination the link connects to.
-func (l *Link) Host() string { return l.host }
 
 // Status returns where the link is.
 func (l *Link) Status() Status {
@@ -267,8 +267,7 @@ func (l *Link) dial(target string) (net.Conn, error) {
 	}
 }
 
-// Retry has a waiting or stopped link try again at once, as when the
-// window has the focus again or the computer woke.
+// Retry has a waiting or stopped link try again at once.
 func (l *Link) Retry() {
 	select {
 	case l.retry <- struct{}{}:
@@ -344,20 +343,24 @@ func (l *Link) Close() error {
 
 // set changes the status and wakes who waits for it.
 func (l *Link) set(st Status, s *mux.Session, cmd *process) {
-	l.mu.Lock()
-	l.status, l.sess, l.cmd = st, s, cmd
-	close(l.changed)
-	l.changed = make(chan struct{})
-	l.mu.Unlock()
-	if l.o.OnStatus != nil {
-		l.o.OnStatus(st)
-	}
+	l.change(func() bool {
+		l.status, l.sess, l.cmd = st, s, cmd
+		return true
+	})
 }
 
-// notify changes the status while a try runs.
-func (l *Link) notify(st Status) {
+// change has f change the status, with l.mu held, and tells of it when f
+// says that it did. What f decides on is the status that it changes: a
+// question that ends as its try does puts no older status over the try's.
+func (l *Link) change(f func() bool) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
 	l.mu.Lock()
-	l.status = st
+	if !f() {
+		l.mu.Unlock()
+		return
+	}
+	st := l.status
 	close(l.changed)
 	l.changed = make(chan struct{})
 	l.mu.Unlock()
@@ -401,10 +404,10 @@ func (l *Link) run() {
 				continue
 			}
 			l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait), Interactive: interactive, Asked: asked}, nil, nil)
-			if !l.pause(wait) {
+			var open bool
+			if wait, open = l.backOff(wait); !open {
 				return
 			}
-			wait = min(wait*2, maxWait)
 			continue
 		}
 		up := time.Now()
@@ -445,26 +448,55 @@ func (l *Link) run() {
 			continue
 		}
 		l.set(Status{State: Waiting, Err: err, RetryAt: time.Now().Add(wait)}, nil, nil)
-		if !l.pause(wait) {
+		var open bool
+		if wait, open = l.backOff(wait); !open {
 			return
 		}
-		wait = min(wait*2, maxWait)
 	}
 }
 
-// pause waits d, or for Retry when d is 0, and tells whether the link is
-// still open.
-func (l *Link) pause(d time.Duration) bool {
-	var after <-chan time.Time
-	if d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		after = t.C
+// wallClock is the time, which goes on as the computer sleeps while timers
+// stop. Tests change it.
+var wallClock = func() time.Time { return time.Now().Round(0) }
+
+// backOff pauses for wait before the next try, and returns the wait before
+// the one after it: twice as long, or the first again when the computer
+// slept meanwhile, whose network may take a moment to come back.
+func (l *Link) backOff(wait time.Duration) (next time.Duration, open bool) {
+	start := wallClock()
+	open = l.pause(wait)
+	if wallClock().Sub(start) > wait+5*time.Second {
+		return minWait, open
 	}
-	select {
-	case <-after:
-	case <-l.retry:
-	case <-l.done:
+	return min(wait*2, maxWait), open
+}
+
+// pause waits d, or for Retry when d is 0, and tells whether the link is
+// still open. The time the computer sleeps counts.
+func (l *Link) pause(d time.Duration) bool {
+	var after, look <-chan time.Time
+	if d > 0 {
+		t, tick := time.NewTimer(d), time.NewTicker(time.Second)
+		defer t.Stop()
+		defer tick.Stop()
+		after, look = t.C, tick.C
+	}
+	start := wallClock()
+	for {
+		select {
+		case <-after:
+		case <-look:
+			if wallClock().Sub(start) < d {
+				continue
+			}
+		case <-l.retry:
+		case <-l.done:
+		}
+		break
+	}
+	// Whatever woke it: a link told to try again and then closed starts no
+	// other ssh.
+	if l.closed() {
 		l.set(Status{State: Closed}, nil, nil)
 		return false
 	}

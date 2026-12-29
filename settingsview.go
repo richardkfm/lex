@@ -18,7 +18,6 @@ import (
 // and is kept in settings.json.
 func (a *App) settingsButton() {
 	a.init()
-	c := ui.Current()
 	gear := a.iconButton("configure", "Settings", 30, 16).Tooltip(tip("Settings", &cmdSettings))
 	gear.Style(s.Dynamic(func() s.Attr {
 		if a.settingsOpen.Get() {
@@ -28,20 +27,30 @@ func (a *App) settingsButton() {
 	}))
 	gear.OnClick(func() { a.settingsOpen.Set(!a.settingsOpen.Peek()) })
 	ui.PopoverBase(gear, a.settingsOpen, func(panel ui.Element) {
-		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
-			k := a.k()
-			return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadow}))
-		})).Role(ui.RoleDialog).Label("Settings")
-		// The panel scrolls in a window too low for all of it.
-		ui.ScrollView().Style(s.Padding(14), s.Gap(14), s.MaxHeight(func() s.Length {
-			return s.Px(max(c.Size().Get().Height-titleH-24, 200))
-		})).Children(a.settingsPanel)
+		panel.Style(s.Width(360), s.Radius(8), s.BorderWidth(1), s.Overflow(s.Clip), a.panelFace(12, 32, 0)).Role(ui.RoleDialog).Label("Settings")
+		popoverScroll(14, a.settingsPanel)
 	}, ui.Placement{Side: ui.SideBottom, Align: s.End, Offset: 8})
-	// The focus goes back to the pane the panel took it from.
-	ui.Watch(a.settingsOpen.Get, func(open, was bool) {
+	a.onPopoverClose(a.settingsOpen, func() {
+		a.fontOpen = ""
+		a.machineDraft = nil
+	})
+}
+
+// popoverScroll holds what a popover of the title bar shows, and scrolls in
+// a window too low for all of it.
+func popoverScroll(gap float32, content func()) {
+	c := ui.Current()
+	ui.ScrollView().Style(s.Padding(14), s.Gap(gap), s.MaxHeight(func() s.Length {
+		return s.Px(max(c.Size().Get().Height-titleH-24, 200))
+	})).Children(content)
+}
+
+// onPopoverClose runs fn as a popover closes, and gives the focus back to
+// the pane the popover took it from.
+func (a *App) onPopoverClose(open *ui.Signal[bool], fn func()) {
+	ui.Watch(open.Get, func(open, was bool) {
 		if was && !open {
-			a.fontOpen = ""
-			a.machineDraft = nil
+			fn()
 			if t := a.tab(); t != nil {
 				a.focusReq = t.Focus
 			}
@@ -91,10 +100,10 @@ func (a *App) settingsPanel() {
 		case "machines":
 			a.machineSettings()
 			a.toggleRow("Update servers on other machines", "Without asking first. Their sessions go on either way.",
-				func() bool { return prefs.UpdateServers }, func() { a.changeSettings(func(s *settings) { s.UpdateServers = !s.UpdateServers }) })
+				func() bool { return prefs.UpdateServers }, func() { a.changeLook(func(s *settings) { s.UpdateServers = !s.UpdateServers }) })
 		case "general":
 			a.toggleRow("Notifications", "When an agent needs you or a long command finishes, out of sight",
-				func() bool { return !prefs.NoNotify }, func() { a.changeSettings(func(s *settings) { s.NoNotify = !s.NoNotify }) })
+				func() bool { return !prefs.NoNotify }, func() { a.changeLook(func(s *settings) { s.NoNotify = !s.NoNotify }) })
 			a.separator()
 			a.agentSettings()
 			a.separator()
@@ -114,42 +123,31 @@ func (a *App) settingsPanel() {
 // agentSettings draws the switches of the skills and of
 // the Codex instructions, and why Lex could not install or remove one.
 func (a *App) agentSettings() {
+	guide := func(label, hint string, on *bool, g *agentGuide, failed *string) {
+		a.toggleRow(label, hint, func() bool { return *on }, func() {
+			a.changeLook(func(*settings) { *on = !*on })
+			g.switchTo(*on, func(msg string) { a.update(func() { *failed = msg }) })
+		})
+		ui.Show(func() bool { a.watch(); return *failed != "" }, func() {
+			ui.Text(func() string { a.watch(); return *failed }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
+		})
+	}
 	where := "~/.claude/skills/lex-panes"
 	if dir, err := rex.ClaudeSkillDir(); err == nil {
 		where = tildePath(dir)
 	}
-	a.toggleRow("Claude Code skill", "Teaches Claude Code in your panes to work with the others through lex: send to one, open one, wait for it, as \"have Codex review this in a new pane\" asks. Lex installs it in "+where+", and removes it when off.",
-		func() bool { return prefs.AgentSkill }, func() {
-			a.changeSettings(func(s *settings) { s.AgentSkill = !s.AgentSkill })
-			claudeGuide.switchTo(prefs.AgentSkill, func(msg string) { a.update(func() { a.skillErr = msg }) })
-		})
-	a.agentGuideError(&a.skillErr)
-	a.toggleRow("Skill for other agents", "Teaches OpenCode, Gemini CLI, Copilot CLI and others the same, in ~/.agents/skills/lex-panes, which they share.",
-		func() bool { return prefs.SharedSkill }, func() {
-			a.changeSettings(func(s *settings) { s.SharedSkill = !s.SharedSkill })
-			sharedGuide.switchTo(prefs.SharedSkill, func(msg string) { a.update(func() { a.sharedErr = msg }) })
-		})
-	a.agentGuideError(&a.sharedErr)
+	guide("Claude Code skill", "Teaches Claude Code in your panes to work with the others through lex: send to one, open one, wait for it, as \"have Codex review this in a new pane\" asks. Lex installs it in "+where+", and removes it when off.",
+		&prefs.AgentSkill, claudeGuide, &a.skillErr)
+	guide("Skill for other agents", "Teaches OpenCode, Gemini CLI, Copilot CLI and others the same, in ~/.agents/skills/lex-panes, which they share.",
+		&prefs.SharedSkill, sharedGuide, &a.sharedErr)
 	agents := "~/.codex/AGENTS.md"
 	if path, err := rex.CodexAgentsPath(); err == nil {
 		agents = tildePath(path)
 	}
-	a.toggleRow("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",
-		func() bool { return prefs.CodexAgents }, func() {
-			a.changeSettings(func(s *settings) { s.CodexAgents = !s.CodexAgents })
-			codexGuide.switchTo(prefs.CodexAgents, func(msg string) { a.update(func() { a.codexErr = msg }) })
-		})
-	a.agentGuideError(&a.codexErr)
+	guide("Codex instructions", "Teaches Codex in your panes the same, in a part of "+agents+" that Lex marks, keeps up to date and removes when off. The rest of the file stays as it is.",
+		&prefs.CodexAgents, codexGuide, &a.codexErr)
 	a.toggleRow("Resume agents after a restart", "Without asking first. When off, each pane has a button for it.",
-		func() bool { return prefs.ResumeAgents }, func() { a.changeSettings(func(s *settings) { s.ResumeAgents = !s.ResumeAgents }) })
-}
-
-// agentGuideError shows why Lex could not install or remove a guide for
-// an agent, while it could not.
-func (a *App) agentGuideError(msg *string) {
-	ui.Show(func() bool { a.watch(); return *msg != "" }, func() {
-		ui.Text(func() string { a.watch(); return *msg }).Style(s.FontSize(11.5), s.TextColor(func() s.Color { return a.k().attention }))
-	})
+		func() bool { return prefs.ResumeAgents }, func() { a.changeLook(func(s *settings) { s.ResumeAgents = !s.ResumeAgents }) })
 }
 
 // repoURL is where Lex's code, issues and releases are.
@@ -183,6 +181,15 @@ func (a *App) separator() {
 func (a *App) textColor() s.Attr  { return s.TextColor(func() s.Color { return a.k().text }) }
 func (a *App) mutedColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textMuted }) }
 func (a *App) faintColor() s.Attr { return s.TextColor(func() s.Color { return a.k().textFaint }) }
+
+// panelFace is the face of a panel over the window: the theme's, its rim's
+// color, and a shadow y down, blurred and spread so much.
+func (a *App) panelFace(y, blur, spread float32) s.Attr {
+	return s.Dynamic(func() s.Attr {
+		k := a.k()
+		return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: y, Blur: blur, Spread: spread, Color: k.shadow}))
+	})
+}
 
 // themeSettings draws the themes, three to a row, and the choice to
 // follow the system's appearance with a dark and a light one.
@@ -483,7 +490,7 @@ func (a *App) textSettings() {
 		a.watch()
 		at := 0
 		for i, l := range lineSpacings {
-			if abs32(l.height-prefs.lineHeight()) < abs32(lineSpacings[at].height-prefs.lineHeight()) {
+			if abs(l.height-prefs.lineHeight()) < abs(lineSpacings[at].height-prefs.lineHeight()) {
 				at = i
 			}
 		}
@@ -926,13 +933,6 @@ func (a *App) toggleRow(label, hint string, on func() bool, toggle func()) {
 			track.Repaint()
 		})
 	})
-}
-
-func abs32(f float32) float32 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
 
 // tildePath writes a path in the home directory from "~".

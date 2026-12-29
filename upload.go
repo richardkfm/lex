@@ -207,12 +207,9 @@ func (a *App) uploadBar(p *Pane) {
 			s.Gap(6), s.Align(s.End)).Children(func() {
 			ui.For(func() []*upload { a.watch(); return slices.Clone(p.uploads) }, func(u *upload) *upload { return u }, func(u *upload) {
 				ui.Row().Style(s.Height(30), s.Padding(0, 4, 0, 12), s.Gap(6), s.Align(s.Center), s.Radius(6), s.BorderWidth(1),
-					s.MaxWidth(s.Percent(100)), s.Dynamic(func() s.Attr {
-						k := a.k()
-						return s.Of(s.Background(k.panel), s.BorderColor(k.panelBorder), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -4, Color: k.shadow}))
-					})).Children(func() {
+					s.MaxWidth(s.Percent(100)), a.panelFace(6, 18, -4)).Children(func() {
 					ui.Text(func() string { a.watch(); return uploadText(u) }).Style(s.FontSize(12), s.SingleLine(true), s.MinWidth(0),
-						s.TextColor(func() s.Color { return a.k().text }))
+						a.textColor())
 					a.iconButton("window-close", "Cancel Sending", 22, 13).Tooltip("Cancel").OnClick(u.cancel)
 				})
 			})

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"lex/internal/rex"
@@ -84,7 +83,6 @@ func (a *App) updateServer(name string) {
 				a.takeHello(hc, hello, nil)
 			}
 			a.releaseHosts()
-			a.touch()
 		})
 	}()
 }
@@ -92,48 +90,31 @@ func (a *App) updateServer(name string) {
 // updateOffer is the active tab's host, when Lex offers to update its
 // session server.
 func (a *App) updateOffer() string {
-	t := a.tab()
-	if t == nil || t.Host == "" {
-		return ""
-	}
-	if hc := a.hosts[t.Host]; hc != nil && hc.offerUpdate && hc.usable() {
-		return t.Host
-	}
-	return ""
+	return a.offerOn(func(hc *hostConn) bool { return hc.offerUpdate })
 }
 
 // updateBanner asks whether to update the server of the active tab's host.
 func (a *App) updateBanner() {
-	host := func() string { a.watch(); return a.updateOffer() }
-	a.offerBanner(func() string {
-		return host() + " still runs the session server of an older Lex. Update it? What runs in its panes goes on."
-	}, func() {
+	a.offerBanner(a.updateOffer, func(host string) string {
+		return host + " still runs the session server of an older Lex. Update it? What runs in its panes goes on."
+	}, func(host func() string) {
 		a.textButton("Update").OnClick(a.act(func() { a.updateServer(host()) }))
-		a.iconButton("window-close", "Not Now", 22, 14).OnClick(a.act(func() {
-			if hc := a.hosts[host()]; hc != nil {
-				hc.offerUpdate = false
-			}
-		}))
-	})
+	}, func(hc *hostConn) { hc.offerUpdate = false })
 }
 
 // updateRow is the server's line in the host chip's popover, while it is
 // of an older Lex.
 func (a *App) updateRow(hc *hostConn) {
-	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text("Session server").Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(func() s.Color { return a.k().text }))
-			ui.Text(func() string {
-				a.watch()
-				switch {
-				case hc.updating:
-					return "Updating…"
-				case hc.oldServer:
-					return "Of an older Lex. An update ends no session."
-				}
-				return "Up to date."
-			}).Style(s.FontSize(11.5), s.LineHeight(1.35), s.TextColor(func() s.Color { return a.k().textFaint }))
-		})
+	a.hostRow("Session server", func() string {
+		a.watch()
+		switch {
+		case hc.updating:
+			return "Updating…"
+		case hc.oldServer:
+			return "Of an older Lex. An update ends no session."
+		}
+		return "Up to date."
+	}, func() {
 		ui.Show(func() bool { a.watch(); return hc.oldServer && !hc.updating }, func() {
 			a.textButton("Update Server").OnClick(a.act(func() { a.updateServer(hc.name) }))
 		})

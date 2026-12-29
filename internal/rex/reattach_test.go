@@ -5,8 +5,10 @@ package rex
 import (
 	"bytes"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 
@@ -74,3 +76,43 @@ type nopConn struct{ r *io.PipeReader }
 func (c nopConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
 func (c nopConn) Write(p []byte) (int, error) { return len(p), nil }
 func (c nopConn) Close() error                { return c.r.Close() }
+
+// closing is a connection that tells that it was closed.
+type closing struct {
+	net.Conn
+	closed chan struct{}
+}
+
+func (c closing) Close() error {
+	select {
+	case <-c.closed:
+	default:
+		close(c.closed)
+	}
+	return c.Conn.Close()
+}
+
+// A client that connects again closes the connection it lost, which would
+// else stay with the link to its machine.
+func TestLostConnectionCloses(t *testing.T) {
+	ends, conns := make(chan net.Conn, 2), make(chan closing, 2)
+	c, err := ConnectWith(Options{Reconnect: true, Dial: func() (net.Conn, error) {
+		a, b := net.Pipe()
+		conn := closing{a, make(chan struct{})}
+		ends <- b
+		conns <- conn
+		return conn, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	first := <-conns
+	(<-ends).Close()
+	<-conns // it connected again
+	select {
+	case <-first.closed:
+	case <-time.After(5 * time.Second):
+		t.Error("the lost connection is open")
+	}
+}

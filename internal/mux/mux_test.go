@@ -208,7 +208,7 @@ func TestProtocolError(t *testing.T) {
 	a, b := net.Pipe()
 	s := New(b, false, serve)
 	defer s.Close()
-	go a.Write(frame(frameData, 1, make([]byte, maxPayload+1)))
+	go a.Write(frame{frameData, 1, make([]byte, maxPayload+1)}.append(nil))
 	select {
 	case <-s.Done():
 	case <-time.After(2 * time.Second):
@@ -265,5 +265,33 @@ func TestCloseStuck(t *testing.T) {
 	case <-closed:
 	case <-time.After(3 * time.Second):
 		t.Fatal("Close waits for the connection")
+	}
+}
+
+// slowConn takes a while to close, as an ssh that has to be killed.
+type slowConn struct {
+	stuckConn
+	closing chan struct{}
+}
+
+func (c *slowConn) Close() error { <-c.closing; return c.stuckConn.Close() }
+
+// TestFailSlowClose: the streams of a session that ends do not wait for its
+// connection to close.
+func TestFailSlowClose(t *testing.T) {
+	conn := &slowConn{stuckConn{stuck: make(chan struct{}), done: make(chan struct{})}, make(chan struct{})}
+	s := New(conn, true, nil)
+	st, err := s.Open("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go s.Close()
+	defer close(conn.closing)
+	read := make(chan struct{})
+	go func() { st.Read(make([]byte, 1)); close(read) }()
+	select {
+	case <-read:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Read waits for the connection to close")
 	}
 }

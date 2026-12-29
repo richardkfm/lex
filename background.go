@@ -43,6 +43,12 @@ type bgSource struct {
 	err  error
 }
 
+// bgKey is what the background is made from: a picture, and its blur.
+type bgKey struct {
+	path string
+	blur int
+}
+
 // maxBackground is the longest side a picture keeps: larger ones are
 // shrunk once read, as no screen shows more of them.
 const maxBackground = 3840
@@ -74,12 +80,10 @@ func (a *App) backdropShown() *backdrop {
 	if path == "" {
 		return nil
 	}
-	blur := prefs.backgroundBlur()
-	key := fmt.Sprintf("%d|%s", blur, path)
-	if a.bgKey != key {
+	if key := (bgKey{path, prefs.backgroundBlur()}); a.bgKey != key {
 		a.bgKey = key
 		gen := a.bgGen.Add(1)
-		go a.loadBackground(path, blur, key, gen)
+		go a.loadBackground(key, gen)
 	}
 	if a.bg != nil && a.bg.path == path {
 		return a.bg
@@ -89,22 +93,22 @@ func (a *App) backdropShown() *backdrop {
 
 // loadBackground reads and blurs the picture, off the main thread, and
 // gives it to the window unless the settings asked for another since.
-func (a *App) loadBackground(path string, blur int, key string, gen int64) {
-	src := a.backgroundSource(path)
-	b := &backdrop{path: path, w: src.w, h: src.h}
-	switch {
-	case src.err != nil:
-		b.err = src.err.Error()
-	case a.bgGen.Load() != gen:
+func (a *App) loadBackground(key bgKey, gen int64) {
+	src := a.backgroundSource(key.path, gen)
+	if a.bgGen.Load() != gen {
 		return
-	default:
+	}
+	b := &backdrop{path: key.path, w: src.w, h: src.h}
+	if src.err != nil {
+		b.err = src.err.Error()
+	} else {
 		img := src.img
-		if blur > 0 {
-			img = blurred(img, float64(blur))
+		if key.blur > 0 {
+			img = blurred(img, float64(key.blur))
 		}
 		b.bmp = ui.NewBitmap(img)
 	}
-	a.laterService(func() {
+	a.update(func() {
 		if a.bgKey == key {
 			a.bg = b
 		}
@@ -112,10 +116,14 @@ func (a *App) loadBackground(path string, blur int, key string, gen int64) {
 }
 
 // backgroundSource returns the picture at path, decoded and shrunk, from
-// the last one read when it is the same.
-func (a *App) backgroundSource(path string) *bgSource {
+// the last one read when it is the same, or nil once the settings asked
+// for another than gen's.
+func (a *App) backgroundSource(path string, gen int64) *bgSource {
 	a.bgMu.Lock()
 	defer a.bgMu.Unlock()
+	if a.bgGen.Load() != gen {
+		return nil
+	}
 	if s := a.bgSrc; s != nil && s.path == path {
 		return s
 	}
@@ -263,7 +271,7 @@ func (a *App) chooseBackground() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.laterService(func() { a.setBackground(paths[0]) })
+		a.update(func() { a.setBackground(paths[0]) })
 	}()
 }
 
@@ -282,6 +290,22 @@ func (a *App) setBackground(path string) {
 			s.CustomBackground = path
 		}
 	})
+	if path == "" {
+		a.dropBackground()
+	}
+}
+
+// dropBackground lets go of the picture last drawn, which can take tens of
+// megabytes: choosing it again reads it anew.
+func (a *App) dropBackground() {
+	a.bg, a.bgKey = nil, bgKey{}
+	a.bgGen.Add(1) // what is on its way comes for nothing
+	go func() {
+		// One being read holds the lock meanwhile.
+		a.bgMu.Lock()
+		a.bgSrc = nil
+		a.bgMu.Unlock()
+	}()
 }
 
 // backgroundFit is how the background fills the window: as the settings
@@ -329,7 +353,7 @@ func (a *App) customThumb(path string) *ui.Bitmap {
 		small := image.NewRGBA(image.Rect(0, 0, 128, max(1, 128*b.Dy()/b.Dx())))
 		xdraw.BiLinear.Scale(small, small.Bounds(), img, b, xdraw.Src, nil)
 		bmp := ui.NewBitmap(small)
-		a.laterService(func() { a.thumbs[key] = bmp })
+		a.update(func() { a.thumbs[key] = bmp })
 	}()
 	return nil
 }

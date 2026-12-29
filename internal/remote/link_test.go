@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -166,12 +167,22 @@ func (l *Link) installed() int {
 	return l.installs
 }
 
-// statuses collects a link's statuses.
-type statuses struct {
-	mu   sync.Mutex
-	list []Status
-	ch   chan Status
+// shutdown ends the machine's server, with a client of its own: one that
+// connects again would at times start another server as this one ends.
+func shutdown(t *testing.T, l *Link) {
+	t.Helper()
+	defer time.AfterFunc(10*time.Second, func() { l.Close() }).Stop() // when it is not online
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	c.Shutdown()
+	c.Close()
 }
+
+// statuses collects a link's statuses.
+type statuses struct{ ch chan Status }
 
 func newStatuses() *statuses { return &statuses{ch: make(chan Status, 100)} }
 
@@ -273,8 +284,8 @@ func testLink(t *testing.T, m *machine) {
 		t.Fatal(err)
 	}
 	defer func() {
-		c.Shutdown()
 		c.Close()
+		shutdown(t, l)
 	}()
 	sts.waitFor(t, Online)
 	if all, installs := m.runs(), l.installed(); all != 1 || installs != 1 {
@@ -343,6 +354,51 @@ func testLink(t *testing.T, m *machine) {
 	out.waitFor(t, mark, "still here")
 }
 
+// Putting the server on a machine starts no program for each process that
+// runs there: on a busy machine with many, that took seconds for each
+// server of another build.
+func TestInstallManyProcesses(t *testing.T) {
+	m := newMachine(t)
+	const processes = 60
+	sleep := exec.Command("sh", "-c", fmt.Sprintf("for i in $(seq %d); do sleep 600 & done; echo; exec cat", processes))
+	in, _ := sleep.StdinPipe()
+	out, _ := sleep.StdoutPipe()
+	sleep.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		in.Close()
+		syscall.Kill(-sleep.Process.Pid, syscall.SIGKILL)
+		sleep.Wait()
+	}()
+	out.Read(make([]byte, 1))
+
+	old := filepath.Join(m.home, ".local", "share", "lex", "server", "0000000000000000")
+	os.MkdirAll(old, 0o755)
+	// The programs the script starts, each of which notes that it ran.
+	bin, ran := t.TempDir(), filepath.Join(m.home, "ran")
+	for _, name := range []string{"uname", "tr", "mkdir", "mktemp", "head", "gzip", "tar", "mv", "rm", "ls", "readlink", "cat", "grep", "find"} {
+		if path, err := exec.LookPath(name); err == nil {
+			os.WriteFile(filepath.Join(bin, name), fmt.Appendf(nil, "#!/bin/sh\necho %s >>%s\nexec %s \"$@\"\n", name, ran, path), 0o755)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	l, err := New("test-host", Options{Servers: servers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	shutdown(t, l)
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unused build is still there: %v", err)
+	}
+	b, _ := os.ReadFile(ran)
+	if n := strings.Count(string(b), "\n"); n == 0 || n >= processes {
+		t.Errorf("the install started %d programs, beside %d processes", n, processes)
+	}
+}
+
 // A link that cannot log in stops, until told to try again.
 func TestLinkAuth(t *testing.T) {
 	m := newMachine(t)
@@ -367,12 +423,7 @@ func TestLinkAuth(t *testing.T) {
 	t.Setenv("FAKE_SSH_FAIL", "")
 	l.Retry()
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }
 
 // A link to a machine it cannot reach tries again, less and less often,
@@ -460,12 +511,7 @@ func TestLinkRemoteCommand(t *testing.T) {
 	if m.runs() != 2 || !slices.Contains(l.Options(), "RemoteCommand=none") {
 		t.Errorf("%d runs of ssh, options %q", m.runs(), l.Options())
 	}
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }
 
 // A link that stalls as it sends the server is given up and tried again, and
@@ -505,12 +551,7 @@ func TestLinkStalls(t *testing.T) {
 	t.Setenv("FAKE_SSH_STALL", "")
 	l.Reconnect()
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 	l.Close()
 
 	t.Setenv("FAKE_SSH_STALL", "1")

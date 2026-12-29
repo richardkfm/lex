@@ -162,26 +162,22 @@ func (p *Pane) tint(k *colors) tint {
 	return kindTint(k, kind)
 }
 
-// paneTint returns the tint of a session's pane, as the settings ask.
-func paneTint(k *colors, in rex.SessionInfo) tint { return kindTint(k, paneKind(in)) }
-
 // kindTint returns the tint of a kind of pane, as the settings ask.
 func kindTint(k *colors, kind string) tint {
 	if kind == "" || !prefs.tintOn(kind) {
 		return tint{}
 	}
-	t := tint{on: true, col: tintColor(k, kind)}
+	chip := ""
 	for _, tk := range tintKinds {
 		if tk.id == kind {
-			t.chip = tk.chip
+			chip = tk.chip
 		}
 	}
-	s := prefs.paneTintStrength()
-	t.header, t.wash = s != "rim", s == "wash"
-	return t
+	return newTint(tintColor(k, kind), chip)
 }
 
-// mixColor mixes b into a by t, from 0 (a) to 1 (b).
-func mixColor(a, b style.Color, t float32) style.Color {
-	return a.Mix(b, t)
+// newTint is a tint of a color and a word, as strong as the settings ask.
+func newTint(col style.Color, chip string) tint {
+	s := prefs.paneTintStrength()
+	return tint{on: true, col: col, chip: chip, header: s != "rim", wash: s == "wash"}
 }

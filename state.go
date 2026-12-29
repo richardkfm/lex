@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -161,7 +163,6 @@ type App struct {
 	// showNote shows notifications in place of the system, in tests.
 	showNote     func(note) (retract func())
 	lastSnapshot string
-	title        string
 
 	// ctx is the window's context, once its view started, and posted
 	// what goroutines asked to run on the main thread before it
@@ -189,7 +190,7 @@ type App struct {
 	// bgSrc is the picture last decoded. bgShown tells that the frame
 	// draws one, so that the panes are translucent.
 	bg      *backdrop
-	bgKey   string
+	bgKey   bgKey
 	bgGen   atomic.Int64
 	bgMu    sync.Mutex
 	bgSrc   *bgSource
@@ -289,9 +290,17 @@ func (a *App) localPane(dir, resumes string, cols, rows int) *Pane {
 
 // attach makes the pane's terminal, attached to its session.
 func (a *App) attach(p *Pane, cols, rows int) {
+	light, dark := termThemes()
 	if p.SID == "" {
-		light, dark := termThemes()
-		term, err := terminal.New(terminal.Options{Conn: nopConn{}, Transparent: true, Font: termFont, Theme: light, DarkTheme: dark,
+		// Nothing prints there but what Lex feeds it: reading waits until
+		// the terminal closes.
+		r, _ := io.Pipe()
+		conn := struct {
+			io.Reader
+			io.Writer
+			io.Closer
+		}{r, io.Discard, r}
+		term, err := terminal.New(terminal.Options{Conn: conn, Transparent: true, Font: termFont, Theme: light, DarkTheme: dark,
 			Cursor: prefs.cursorStyle(), NoBlink: prefs.NoBlink, CursorPainter: cursorPainter()})
 		if err == nil {
 			term.Feed([]byte("\x1b[31mCould not start a session: " + a.err + "\x1b[0m\r\n"))
@@ -306,7 +315,6 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	p.stream.OnData = func(int) { a.printed(p) }
 	// The terminal's callbacks change the state on the main thread.
 	update := a.update
-	light, dark := termThemes()
 	opts := terminal.Options{
 		Conn:          p.stream,
 		Font:          termFont,
@@ -348,7 +356,6 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					// with what it showed, under a notice that says so.
 					if !p.closed && !a.quitting {
 						a.err = lostServer
-						a.touch()
 					}
 					return
 				}
@@ -363,7 +370,7 @@ func (a *App) attach(p *Pane, cols, rows int) {
 					}
 				}
 				if p.loginFor != "" {
-					a.loggedIn(p.loginFor)
+					a.retryHost(p.loginFor) // its link tries again
 				}
 			})
 		},
@@ -388,13 +395,6 @@ func (a *App) attach(p *Pane, cols, rows int) {
 	p.term = term
 }
 
-// nopConn is the Conn of a terminal that only shows what the app feeds it.
-type nopConn struct{}
-
-func (nopConn) Read([]byte) (int, error)    { select {} }
-func (nopConn) Write(p []byte) (int, error) { return len(p), nil }
-func (nopConn) Close() error                { return nil }
-
 func (a *App) ring(p *Pane) {
 	if t := a.tab(); t == nil || t.Focus != p || p.Tab != t || !a.focusedWin() {
 		p.attention = true
@@ -404,17 +404,28 @@ func (a *App) ring(p *Pane) {
 // newTab opens a tab with a shell in dir, on a host or this machine for
 // "", after the active tab.
 func (a *App) newTab(host, dir string) *Tab {
-	t := &Tab{ID: a.id(), Host: host}
-	p := a.newPane(host, dir, 0, 0)
+	t := a.tabWith(a.newPane(host, dir, 0, 0), host, "")
+	a.showNewTab(t)
+	return t
+}
+
+// tabWith makes a tab of one pane, on a host or this machine for "", with
+// a name, or "" to follow the pane.
+func (a *App) tabWith(p *Pane, host, name string) *Tab {
+	t := &Tab{ID: a.id(), Host: host, Name: name}
 	t.Root = &Node{ID: a.id(), Pane: p}
 	p.Tab, p.Node = t, t.Root
 	t.setFocus(p)
+	return t
+}
+
+// showNewTab puts a new tab after the active one, and shows it.
+func (a *App) showNewTab(t *Tab) {
 	at := min(a.active+1, len(a.tabs))
 	a.tabs = slices.Insert(a.tabs, at, t)
 	a.active = at
-	a.focusReq = p
+	a.focusReq = t.Focus
 	a.changed()
-	return t
 }
 
 // currentDir returns the directory new panes open in: the focused pane's,
@@ -434,20 +445,12 @@ func (a *App) currentDir() string {
 	return home
 }
 
-// currentHost returns the host new tabs open on: the active tab's.
-func (a *App) currentHost() string {
-	if t := a.tab(); t != nil {
-		return t.Host
-	}
-	return ""
-}
-
 // newTabHere opens a tab where the active tab runs, in its directory.
-func (a *App) newTabHere() { a.newTab(a.currentHost(), a.currentDir()) }
+func (a *App) newTabHere() { a.newTab(a.shownHost(), a.currentDir()) }
 
 // split splits the focused pane, the new pane right of it or below it.
 func (a *App) split(vertical bool) {
-	host := a.currentHost()
+	host := a.shownHost()
 	a.splitWith(vertical, func(cols, rows int) *Pane { return a.newPane(host, a.currentDir(), cols, rows) })
 }
 
@@ -486,11 +489,9 @@ func (a *App) putBeside(old, p *Pane, vertical bool) {
 	n.Pane, n.A, n.B, n.Vertical, n.Ratio = nil, left, right, vertical, 0.5
 }
 
-// closePane closes a pane and ends its session.
-func (a *App) closePane(p *Pane) {
-	if p.closed {
-		return
-	}
+// close ends what a pane that goes has here: its uploads, the notification
+// of it, and its terminal, which leaves the session as it is.
+func (p *Pane) close() {
 	p.closed = true
 	if p.retract != nil {
 		p.retract()
@@ -501,6 +502,14 @@ func (a *App) closePane(p *Pane) {
 	if p.term != nil {
 		p.term.Close()
 	}
+}
+
+// closePane closes a pane and ends its session.
+func (a *App) closePane(p *Pane) {
+	if p.closed {
+		return
+	}
+	p.close()
 	a.killSession(p)
 	t := p.Tab
 	if t.Zoom == p {
@@ -570,10 +579,7 @@ func (a *App) removeTab(t *Tab) {
 // closeTab closes a tab and ends the sessions of its panes.
 func (a *App) closeTab(t *Tab) {
 	for _, p := range t.panes() {
-		p.closed = true
-		if p.term != nil {
-			p.term.Close()
-		}
+		p.close()
 		a.killSession(p)
 	}
 	a.removeTab(t)
@@ -743,22 +749,17 @@ func (p *Pane) ownLabel() (name, detail string) {
 		return in.Shell, p.shortDir(p.startDir)
 	}
 	if in.Idle || prog.Shell {
-		name := in.Program
-		if name == "" {
-			name = in.Shell
-		}
-		return name, dir
+		return in.Program, dir
 	}
 	if t := strings.TrimSpace(p.title); t != "" && !titleOfShell(t, in) {
 		return t, ""
 	}
-	name = prog.Name
-	if name == "ssh" || in.Program == "ssh" {
+	if in.Program == "ssh" {
 		if host := sshHost(in.Args); host != "" {
 			return "SSH", host
 		}
 	}
-	return name, dir
+	return prog.Name, dir
 }
 
 // titleOfShell tells a title a shell set, naming the program or the
@@ -888,13 +889,7 @@ func (a *App) snapshot() savedLayout {
 			if p.anim != "" {
 				return &savedNode{Anim: p.anim}
 			}
-			s := &savedNode{SID: p.SID, Dir: p.info.Dir, Opened: p.opened, Agent: p.info.Agent != ""}
-			if s.Dir == "" {
-				s.Dir = p.startDir
-			}
-			if s.SID == "" {
-				s.SID = p.wants
-			}
+			s := &savedNode{SID: cmp.Or(p.SID, p.wants), Dir: cmp.Or(p.info.Dir, p.startDir), Opened: p.opened, Agent: p.info.Agent != ""}
 			if p.term != nil {
 				s.Cols, s.Rows = p.term.Size()
 			} else {
@@ -1127,7 +1122,7 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 			}
 			was := p.info
 			p.info = in
-			if !reflect.DeepEqual(was, in) {
+			if !sameShown(was, in) {
 				shown = true
 			}
 			// A program that ran a while and finished out of sight
@@ -1149,8 +1144,8 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 			}
 			if st := in.Status; st != nil && (st.State == rex.StateDone || st.State == rex.StateError) &&
 				t.Focus == p && a.inView(p) {
-				// The user looks at it.
-				p.info.Status = nil
+				// The user looks at it: the header drops the word for it.
+				p.info.Status, shown = nil, true
 				if c := a.clientOf(p); c != nil {
 					go c.Seen(p.SID)
 				}
@@ -1162,6 +1157,14 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 		a.save()
 	}
 	return shown
+}
+
+// sameShown tells whether a pane shows the same for both. When a session
+// last printed or was typed into, and how much it printed, shows nowhere:
+// they would redraw the window at every poll while a program prints.
+func sameShown(was, in rex.SessionInfo) bool {
+	was.LastOutput, was.LastInput, was.Output = in.LastOutput, in.LastInput, in.Output
+	return reflect.DeepEqual(was, in)
 }
 
 // focusedWin tells whether the window has the keyboard focus.

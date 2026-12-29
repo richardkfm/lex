@@ -4,6 +4,7 @@ package rex
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,28 @@ import (
 	"testing"
 	"time"
 )
+
+// Every file of the directory is one that promptDir writes.
+func TestPromptFiles(t *testing.T) {
+	var there, written []string
+	fs.WalkDir(os.DirFS("prompt"), ".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			there = append(there, path)
+		}
+		return err
+	})
+	for _, f := range promptFiles {
+		written = append(written, f.path)
+		if b, err := os.ReadFile(filepath.Join("prompt", f.path)); err != nil || string(b) != f.text {
+			t.Errorf("%s has another text: %v", f.path, err)
+		}
+	}
+	slices.Sort(there)
+	slices.Sort(written)
+	if !slices.Equal(there, written) {
+		t.Errorf("the directory has %q, promptDir writes %q", there, written)
+	}
+}
 
 // fakeOhMyPosh stands in for oh-my-posh: its init sets a prompt naming the
 // shell, and tells whether it was given Lex's theme.

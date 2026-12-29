@@ -1,6 +1,6 @@
 # Develop and build
 
-Lex needs [Go](https://go.dev/dl/) 1.27+ and MyGo 0.7, whose CLI
+Lex needs [Go](https://go.dev/dl/) 1.27+ and MyGo, whose CLI
 `go.mod` pins as a tool:
 
 ```sh
@@ -23,7 +23,9 @@ x86-64 Linux machine, with appimagetool and the AppImage runtime at the
 versions and checksums it pins, and its `.zsync` when `zsyncmake` is
 installed (`apt install zsync`). The Windows
 installer needs [NSIS](https://nsis.sourceforge.io) (`apt install nsis`,
-`brew install makensis`) off Windows.
+`brew install makensis`) off Windows. CI builds with
+`GOFLAGS=-tags=mygo_nowebview`, which leaves out MyGo's code for web pages;
+Lex shows none.
 
 `go get -tool github.com/egoist/mygo/cmd/mygo@latest` updates MyGo and its
 CLI together.
