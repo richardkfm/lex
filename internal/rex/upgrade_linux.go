@@ -26,8 +26,8 @@ import (
 // is replaced (execve), so the shells remain its children, and it keeps
 // what it has open: the terminals, the socket, the lock, and the
 // connections that send requests, as of a "lex wait". Windows attach
-// again, and type then what they could not before. The rest goes along as a
-// handover, in memory only, as it has all that the sessions show.
+// again. The rest goes along as a handover, in memory only, as it has all
+// that the sessions show.
 //
 // The new build first restores the screens for a trial, while everything
 // goes on. If it fails after all once it took over, the old one comes back
@@ -291,18 +291,6 @@ func (s *Server) upgrade(exe string, by *lineConn, id int64) error {
 		return errors.New("it is ending")
 	default:
 	}
-	// The windows can send no more, which they notice, and what they did
-	// send is typed, while the terminals are still read.
-	from := len(readers)
-	s.mu.Lock()
-	for conn, gone := range s.windows {
-		hold(reader{func(time.Time) error { return conn.(*net.UnixConn).CloseRead() }, nil, gone})
-	}
-	s.mu.Unlock()
-	if err := settle(from); err != nil {
-		return err
-	}
-	from = len(readers)
 	var conns []*lineConn
 	s.mu.Lock()
 	for c := range s.conns {
@@ -318,7 +306,7 @@ func (s *Server) upgrade(exe string, by *lineConn, id int64) error {
 			hold(reader{ss.p.master.SetReadDeadline, ss.parked, ss.read})
 		}
 	}
-	if err := settle(from); err != nil {
+	if err := settle(1); err != nil {
 		return err
 	}
 

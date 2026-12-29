@@ -97,21 +97,13 @@ func (r *readFirst) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// maxLine is the longest line taken, which holds more text than anyone
-// sends into a pane. What goes on without a line's end would else take all
-// memory, and with it every session.
-const maxLine = 256 << 20
-
 // next returns the next line.
 func (c *lineConn) next() ([]byte, error) {
 	var line []byte
 	for {
-		more, err := c.r.ReadSlice('\n')
+		more, err := c.r.ReadBytes('\n')
 		line = append(line, more...)
 		c.unread = line
-		if err == bufio.ErrBufferFull && len(line) < maxLine {
-			continue
-		}
 		if err == nil || !park(err, c.parked) {
 			return line, err
 		}

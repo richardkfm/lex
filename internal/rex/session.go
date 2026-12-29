@@ -425,8 +425,8 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	s.mu.Unlock()
 }
 
-// typed is input from a window. An upgrade under way does not hold it up,
-// as it waits for the windows itself.
+// typed is input from a window. An upgrade under way does not hold it up:
+// what waited would be lost with the connection.
 func (s *session) typed(p []byte) {
 	if gate.TryRLock() {
 		defer gate.RUnlock()

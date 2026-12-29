@@ -3,6 +3,7 @@ package rex
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -443,10 +443,10 @@ func waitExited(t *testing.T, c *Client, sid string) (in SessionInfo) {
 	return in
 }
 
-// What a window types as servers take over from each other arrives, all of it
-// and in order, and none of them is refused as a window asks something
-// meanwhile. The other panes make the handover take its time.
-func TestUpgradeKeepsTyped(t *testing.T) {
+// What a window types as servers take over from each other arrives in order,
+// but for what the server before had not read yet. The other panes make the
+// handover take its time.
+func TestUpgradeWhileTyping(t *testing.T) {
 	one, two := buildServers(t)
 	c := startServer(t, one)
 	create := func(script string) string {
@@ -468,16 +468,16 @@ func TestUpgradeKeepsTyped(t *testing.T) {
 	window := c.Stream(reads, 100, 30)
 	go io.Copy(io.Discard, window)
 
-	var typed strings.Builder
+	typed := 0
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)
-		for i := 0; ; i++ {
+		for ; ; typed++ {
 			select {
 			case <-stop:
 				return
 			case <-time.After(time.Millisecond):
-				fmt.Fprintf(io.MultiWriter(window, &typed), "%d ", i)
+				fmt.Fprintf(window, "%d ", typed)
 			}
 		}
 	}()
@@ -490,47 +490,82 @@ func TestUpgradeKeepsTyped(t *testing.T) {
 	}
 	close(stop)
 	<-stopped
-	want := strings.Fields(typed.String())
+	window.Write([]byte("end\n"))
 	var has []string
 	for range 200 {
 		b, _ := os.ReadFile(got)
-		if has = strings.Fields(string(b)); len(b) >= typed.Len() {
+		if has = strings.Fields(string(b)); strings.HasSuffix(string(b), "end\n") {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	for i, w := range want {
-		if i >= len(has) || has[i] != w {
-			t.Fatalf("of %d typed %d arrived, and not %s", len(want), len(has), w)
-		}
+	if len(has) == 0 || has[len(has)-1] != "end" {
+		t.Fatalf("the last typed did not arrive after %d", len(has))
 	}
+	last := -1
+	for _, h := range has[:len(has)-1] {
+		n, err := strconv.Atoi(h)
+		if err != nil || n <= last {
+			t.Fatalf("%q arrived after %d", h, last)
+		}
+		last = n
+	}
+	t.Logf("%d of %d arrived", len(has)-1, typed)
 }
 
-// A client that asks and never takes the answers is let go: it would keep
-// the gate, and so every upgrade waiting.
-func TestStuckClient(t *testing.T) {
+// A client that asks something as an upgrade begins does not keep that from
+// going on, and is answered once the server goes on after all.
+func TestUpgradeWhileAsking(t *testing.T) {
 	t.Setenv("LEX_DIR", t.TempDir())
-	synctest.Test(t, func(t *testing.T) {
-		s := newServer(nil, nil, time.Now())
-		client, conn := net.Pipe()
-		defer client.Close()
-		ended := make(chan struct{})
-		go func() {
-			s.handle(s.lines(conn, nil))
-			close(ended)
-		}()
-		client.Write([]byte(`{"id":1,"op":"list"}` + "\n"))
-		synctest.Wait()
-		if gate.TryLock() {
-			gate.Unlock()
-			t.Error("the answer does not wait")
-		}
-		<-ended // or all are blocked, which fails the test
-		if !gate.TryLock() {
-			t.Fatal("the gate is still held")
-		}
-		gate.Unlock()
-	})
+	Upgradable = true
+	defer func() { Upgradable = false }()
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: SocketPath(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	lock, err := os.Create(filepath.Join(Dir(), "server.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	s := newServer(ln, lock, time.Now())
+	client, err := net.Dial("unix", SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.lines(conn, nil)
+	go s.handle(c)
+
+	// It passes its trial and is gone then, so that this process stays.
+	exe := filepath.Join(t.TempDir(), "gone")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nrm \"$0\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := make(chan error, 1)
+	go func() { upgraded <- s.upgrade(exe, nil, 0) }()
+	for gate.TryRLock() {
+		gate.RUnlock()
+		time.Sleep(time.Millisecond)
+	}
+	// The upgrade waits for the one who accepts, whom the test stands in for.
+	client.Write([]byte(`{"id":1,"op":"list"}` + "\n"))
+	for len(c.parked) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	tell(s.parked, *holding.Load())
+	if err := <-upgraded; !errors.Is(err, unix.ENOENT) {
+		t.Errorf("the upgrade failed otherwise: %v", err)
+	}
+	client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if line, err := bufio.NewReader(client).ReadString('\n'); err != nil || !strings.Contains(line, `"id":1`) {
+		t.Errorf("the answer is %q: %v", line, err)
+	}
 }
 
 // All sessions ended while another server is to take over: they end, or

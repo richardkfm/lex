@@ -718,11 +718,7 @@ func (s *Stream) again() bool {
 			continue
 		}
 		s.mu.Lock()
-		for !s.closed {
-			p := s.takeHeld()
-			if len(p) == 0 {
-				break
-			}
+		for p := s.takeHeld(); len(p) > 0; p = s.takeHeld() {
 			s.mu.Unlock()
 			conn.Write(p) // before what Write is given once it has conn
 			s.mu.Lock()
@@ -893,25 +889,22 @@ func (s *Stream) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	if s.attached && !s.closed {
 		defer s.mu.Unlock()
-		for rest := p; ; {
+		rest, ended := p, net.Conn(nil)
+		for !s.closed {
 			conn := s.conn
-			if conn == nil {
+			if conn == nil || conn == ended { // which Read has yet to see
 				s.hold(rest)
-				return len(p), nil
+				break
 			}
 			s.mu.Unlock()
 			n, err := conn.Write(rest)
 			s.mu.Lock()
-			if err == nil || s.closed {
-				return len(p), nil
+			if err == nil {
+				break
 			}
-			rest = rest[n:]
-			if s.conn == conn {
-				// It ended, which Read has yet to see.
-				s.hold(rest)
-				return len(p), nil
-			}
+			rest, ended = rest[n:], conn
 		}
+		return len(p), nil
 	}
 	s.mu.Unlock()
 	conn, err := s.wait()

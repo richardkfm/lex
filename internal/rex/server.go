@@ -43,11 +43,9 @@ type Server struct {
 	// ending is set as the server says that it will end: none takes its
 	// place then.
 	ending atomic.Bool
-	// conns are the connections that send requests, windows those attached
-	// to a session, whose channel closes once they type no more, and parked
-	// is told that the server accepts no more: for an upgrade (upgrade.go).
+	// conns are the connections that send requests, and parked is told
+	// that the server accepts no more, both for an upgrade (upgrade.go).
 	conns     map[*lineConn]struct{}
-	windows   map[net.Conn]chan struct{}
 	parked    chan chan struct{}
 	upgrading sync.Mutex
 }
@@ -91,7 +89,7 @@ func newServer(ln net.Listener, lock *os.File, started time.Time) *Server {
 	s := &Server{
 		sessions: map[string]*session{}, started: started, ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}),
-		conns: map[*lineConn]struct{}{}, windows: map[net.Conn]chan struct{}{}, parked: make(chan chan struct{}, 1),
+		conns: map[*lineConn]struct{}{}, parked: make(chan chan struct{}, 1),
 		resumes: loadResumes(),
 	}
 	// Before any request: those an upgrade brings along come before serve.
@@ -251,26 +249,14 @@ func (s *Server) handle(c *lineConn) {
 		s.release(c) // it sends no more lines
 	}
 	if a.Op == "attach" {
-		gone := make(chan struct{})
-		gate.RLock() // an upgrade under way knows all windows
 		s.mu.Lock()
 		ss := s.sessions[a.SID]
-		if ss != nil {
-			s.windows[conn] = gone
-		}
 		s.mu.Unlock()
-		gate.RUnlock()
 		if ss == nil {
 			conn.Write([]byte(`{"error":"no such session"}` + "\n"))
 			conn.Close()
 			return
 		}
-		defer func() {
-			s.mu.Lock()
-			delete(s.windows, conn)
-			s.mu.Unlock()
-			close(gone)
-		}()
 		conn.Write([]byte(`{"ok":true}` + "\n"))
 		// What the reader buffered past the first line is input.
 		if n := r.Buffered(); n > 0 {
@@ -299,10 +285,6 @@ func (s *Server) handle(c *lineConn) {
 	s.control(c, first)
 }
 
-// replyTime is how long a client may take none of its answer: one that
-// stopped would keep every upgrade waiting for it.
-const replyTime = time.Minute
-
 // control serves a control connection: a request per line.
 func (s *Server) control(c *lineConn, line []byte) {
 	s.mu.Lock()
@@ -319,18 +301,9 @@ func (s *Server) control(c *lineConn, line []byte) {
 	var wmu sync.Mutex
 	reply := func(res Response) {
 		b, _ := json.Marshal(res)
-		b = append(b, '\n')
 		wmu.Lock()
-		defer wmu.Unlock()
-		for len(b) > 0 {
-			c.conn.SetWriteDeadline(time.Now().Add(replyTime))
-			n, err := c.conn.Write(b[:min(len(b), 64<<10)])
-			if err != nil {
-				c.conn.Close()
-				return
-			}
-			b = b[n:]
-		}
+		c.conn.Write(append(b, '\n'))
+		wmu.Unlock()
 	}
 	for {
 		var req Request
