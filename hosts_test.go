@@ -965,6 +965,9 @@ func TestLayoutForHost(t *testing.T) {
 	tab.Name = "there"
 	p := tab.Focus
 	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	// The other machine stays away: here it would have the same home, and so
+	// the same server, which keeps one layout.
+	t.Setenv("FAKE_SSH_FAIL", "net")
 	a.newTab("admin@bank.internal", "/srv/customers")
 	hc := a.hosts["test-host"]
 	var raw json.RawMessage
