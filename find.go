@@ -55,6 +55,9 @@ func (a *App) findNext(back bool) {
 }
 
 func (p *Pane) findNext(back bool) {
+	if p.term == nil {
+		return // its machine restarted (renewPane)
+	}
 	if back {
 		p.term.SearchPrevious()
 	} else {
@@ -65,7 +68,9 @@ func (p *Pane) findNext(back bool) {
 // closeFind closes a pane's bar, and gives the terminal the focus back.
 func (a *App) closeFind(p *Pane) {
 	p.find.open, p.find.asked = false, false
-	p.term.EndSearch()
+	if p.term != nil {
+		p.term.EndSearch()
+	}
 	if t := a.tab(); t != nil && t.Focus == p {
 		a.focusReq = p
 	}
@@ -112,7 +117,11 @@ func (a *App) findBar(t *Tab, p *Pane) {
 		bar.Children(func() {
 			ui.Icon(icon("edit-find")).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(func() s.Color { return a.k().textFaint }))
 			in := ui.TextInputBase(p.find.text).Placeholder("Find").
-				OnChange(func() { p.term.Search(p.find.text.Peek()) }).
+				OnChange(func() {
+					if p.term != nil {
+						p.term.Search(p.find.text.Peek())
+					}
+				}).
 				OnSubmit(func() { p.findNext(false) })
 			in.Label("Find").Style(s.Grow(1), s.MinWidth(0), s.FontSize(13))
 			in.OnShortcut(ui.Shift, ui.KeyEnter, func() { p.findNext(true) })

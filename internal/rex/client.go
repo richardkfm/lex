@@ -471,8 +471,19 @@ func (c *Client) SendEnter(ref string, data []byte, paste bool) error {
 
 // SendWith types data into the pane ref as o says. When its program waits
 // for the user, it types nothing without o.Answer (WaitsForUser), but for
-// Esc and Ctrl+C.
+// Esc and Ctrl+C. While the user types there it waits for them to pause, for
+// sendWaits at most (UserTypes).
 func (c *Client) SendWith(ref string, data []byte, o SendOptions) error {
+	for end := time.Now().Add(sendWaits); ; time.Sleep(200 * time.Millisecond) {
+		if err := c.sendOnce(ref, data, o); !UserTypes(err) || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+const sendWaits = 30 * time.Second
+
+func (c *Client) sendOnce(ref string, data []byte, o SendOptions) error {
 	req := Request{Op: "send", SID: ref, Data: data, Paste: o.Paste, Keys: o.Keys, Answer: o.Answer}
 	if o.Enter {
 		req.Op = "sendEnter"

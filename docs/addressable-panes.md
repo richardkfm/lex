@@ -72,6 +72,10 @@ What types into a pane or closes it takes care not to reach the wrong one:
   `C-c`, which stop or decline, always go through. What you type in the
   window is never held back, and neither is a program that does not report
   its state.
+- While you type in a pane's window, `send` and `send-key` wait until you
+  ended the line or typed nothing for two seconds, so that a text does not
+  end up in the middle of yours. After 30 seconds they give up, and nothing
+  was sent.
 
 ## Opening panes and waiting for them
 

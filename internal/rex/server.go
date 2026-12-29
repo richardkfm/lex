@@ -513,6 +513,11 @@ func (s *Server) do(req Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if req.Op == "sendEnter" || !stops(req.Data) {
+			if err := ss.typing(); err != nil {
+				return nil, err
+			}
+		}
 		return nil, ss.send(req.Data, SendOptions{Paste: req.Paste, Keys: req.Keys, Enter: req.Op == "sendEnter", Answer: req.Answer})
 	case "capture":
 		ss, err := s.find(req.SID)

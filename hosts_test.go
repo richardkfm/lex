@@ -857,3 +857,175 @@ func TestHostReboots(t *testing.T) {
 		return string(b) == "{}"
 	})
 }
+
+// Lex opened and quit while a host is away forgets none of its sessions, and
+// a pane closed meanwhile ends its own: the next launch shows the others
+// where they were.
+func TestRemoteRestoreOffline(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	tab := a.newTab("test-host", "")
+	tab.Name = "work"
+	left := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(left, testShell.prompt) })
+	a.split(true)
+	right := tab.Focus
+	waitFor(t, tt, "the split", func() bool { return paneShows(right, testShell.prompt) })
+	a.split(false)
+	closed := tab.Focus
+	waitFor(t, tt, "the other split", func() bool { return paneShows(closed, testShell.prompt) })
+	a.saveNow()
+	a.closeHosts()
+
+	t.Setenv("FAKE_SSH_FAIL", "net")
+	b := &App{client: a.client}
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	bt.Frame()
+	away := func(x *App) *Tab { return x.tabs[slices.IndexFunc(x.tabs, func(t *Tab) bool { return t.Host != "" })] }
+	ps := away(b).panes()
+	if len(ps) != 3 || !ps[2].pending {
+		t.Fatalf("restored %d panes", len(ps))
+	}
+	b.closePane(ps[2])
+	b.saveNow()
+	b.closeHosts()
+
+	t.Setenv("FAKE_SSH_FAIL", "")
+	d := &App{client: a.client}
+	t.Cleanup(d.closeHosts)
+	if !d.restore() {
+		t.Fatal("nothing restored")
+	}
+	dt := ui.NewTester(d.view, 1000, 620)
+	defer dt.Close()
+	waitFor(t, dt, "the panes", func() bool {
+		ps := away(d).panes()
+		return len(ps) == 2 && !ps[0].pending && !ps[1].pending
+	})
+	waitFor(t, dt, "the closed session to end", func() bool { return len(liveOn(d, "test-host")) == 2 })
+	if ps := away(d).panes(); ps[0].SID != left.SID || ps[1].SID != right.SID || ps[0].restored || !away(d).Root.Vertical || away(d).Name != "work" {
+		t.Errorf("other sessions, or elsewhere: %s %s, not %s %s", ps[0].SID, ps[1].SID, left.SID, right.SID)
+	}
+	if len(d.tabs) != len(a.tabs) {
+		t.Errorf("%d tabs, not %d", len(d.tabs), len(a.tabs))
+	}
+}
+
+// A pane closed while its host is away, which comes back to the same window.
+func TestRemoteCloseWhilePending(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	tab := a.newTab("test-host", "")
+	kept := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(kept, testShell.prompt) })
+	a.split(false)
+	split := tab.Focus
+	waitFor(t, tt, "the split", func() bool { return paneShows(split, testShell.prompt) })
+	a.saveNow()
+	a.closeHosts()
+
+	t.Setenv("FAKE_SSH_FAIL", "net")
+	b := &App{client: a.client}
+	t.Cleanup(b.closeHosts)
+	if !b.restore() {
+		t.Fatal("nothing restored")
+	}
+	bt := ui.NewTester(b.view, 1000, 620)
+	defer bt.Close()
+	bt.Frame()
+	var p *Pane
+	for _, t := range b.tabs {
+		if t.Host != "" {
+			p = t.panes()[1]
+		}
+	}
+	tabs := len(b.tabs)
+	b.closePane(p)
+	t.Setenv("FAKE_SSH_FAIL", "")
+	b.hosts["test-host"].link.Retry()
+	waitFor(t, bt, "the host", func() bool { return b.hosts["test-host"].usable() })
+	waitFor(t, bt, "its session to end", func() bool {
+		ids := liveOn(b, "test-host")
+		return len(ids) == 1 && ids[0] == kept.SID
+	})
+	if p.term != nil || len(b.tabs) != tabs {
+		t.Errorf("the closed pane has a terminal: %v; %d tabs, not %d", p.term != nil, len(b.tabs), tabs)
+	}
+}
+
+// A machine is told where its own panes are, and nothing of what runs
+// elsewhere.
+func TestLayoutForHost(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	a.tab().Name = "secret plans"
+	local := a.tab().Focus.SID
+	tab := a.newTab("test-host", "")
+	tab.Name = "there"
+	p := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	// The other machine stays away: here it would have the same home, and so
+	// the same server, which keeps one layout.
+	t.Setenv("FAKE_SSH_FAIL", "net")
+	a.newTab("admin@bank.internal", "/srv/customers")
+	hc := a.hosts["test-host"]
+	var raw json.RawMessage
+	waitFor(t, tt, "the layout", func() bool {
+		a.save()
+		raw, _ = hc.client.Layout()
+		return strings.Contains(string(raw), p.SID) && strings.Count(string(raw), `"root"`) == 3
+	})
+	for _, s := range []string{"secret", local, "bank", "customers"} {
+		if strings.Contains(string(raw), s) {
+			t.Errorf("the machine is told %q: %s", s, raw)
+		}
+	}
+	var l savedLayout
+	if json.Unmarshal(raw, &l) != nil || len(l.Tabs) != 3 || l.Tabs[1].Name != "there" || l.Tabs[1].Root.SID != p.SID || l.Active != 2 {
+		t.Errorf("its own tab is not where the window has it: %s", raw)
+	}
+	// The window's own keeps it all.
+	a.saveNow()
+	if raw, _ := a.client.Layout(); !strings.Contains(string(raw), "secret plans") || !strings.Contains(string(raw), "bank.internal") {
+		t.Errorf("the window's layout: %s", raw)
+	}
+}
+
+// The find bar goes with the terminal it looked in, as the machine restarts.
+func TestFindAsHostReboots(t *testing.T) {
+	a, tt := newRemoteTestApp(t)
+	tt.SetFocused(true)
+	tab := a.newTab("test-host", "")
+	p := tab.Focus
+	waitFor(t, tt, "the shell", func() bool { return paneShows(p, testShell.prompt) })
+	a.find()
+	tt.Frame()
+	tt.Frame()
+	tt.Type("needle")
+	was := p.SID
+	h, err := a.hosts["test-host"].client.Hello()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(h.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "the pane to lose its session", func() bool { return p.SID != was })
+	if p.find.open {
+		t.Error("the bar stays")
+	}
+	// Keys that were on their way, and the menu's, find no terminal yet.
+	none := &Pane{}
+	none.findNext(true)
+	a.closeFind(none)
+	a.findNext(false)
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyEscape)
+	waitFor(t, tt, "the new shell", func() bool { return p.SID != "" && p.SID != was && paneShows(p, testShell.prompt) })
+	a.find()
+	tt.Frame()
+	if !p.find.open {
+		t.Error("the bar does not open again")
+	}
+}

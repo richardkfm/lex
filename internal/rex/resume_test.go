@@ -137,7 +137,7 @@ func TestResume(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	t.Setenv("HOME", dir) // whose .profile puts the scripts on the PATH
 	os.WriteFile(filepath.Join(dir, ".profile"), []byte("PATH="+bin+":$PATH\nPS1='$ '\n"), 0o644)
-	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("SHELL", "/bin/bash") // which edits its line
 	t.Setenv("ENV", "")
 	os.WriteFile(filepath.Join(config, "projects", "work", conversation+".jsonl"), nil, 0o600)
 	wait := "echo \"$(basename $0) $*\" >>" + runs + "\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n"
@@ -224,7 +224,9 @@ func TestResume(t *testing.T) {
 	if err != nil || in.Resume == nil {
 		t.Fatalf("after another restart: %+v %v", in.Resume, err)
 	}
-	c.SendKeys(in.ID, []byte("half a line"))
+	until("the prompt", func() bool { cp, _ := c.Capture(in.ID, 0, false); return strings.Contains(cp.Text, "$") })
+	// Of what is typed there nothing runs, also after the cursor.
+	c.SendKeys(in.ID, []byte("half a line; echo leftover >>"+runs+"\x01"))
 	if err := c.Resume(in.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -297,5 +299,18 @@ func TestCodexRollout(t *testing.T) {
 	}
 	if got := cmd(resumeRecord{Agent: "codex", Session: id(9), Dir: work}); got != "" {
 		t.Errorf("one not saved: %s", got)
+	}
+}
+
+// Resume types into a shell only, not into what took its place, and next to
+// nothing typed there before.
+func TestResumeAtShell(t *testing.T) {
+	for in, want := range map[[2]string]bool{
+		{"bash", "bash"}: true, {"dash", "sh"}: true, {"fish", "myshell"}: true, {"myshell", "myshell"}: true, {"", "zsh"}: true,
+		{"python3", "bash"}: false, {"ssh", "zsh"}: false, {"tmux", "bash"}: false,
+	} {
+		if got := atShell(SessionInfo{Program: in[0], Shell: in[1]}); got != want {
+			t.Errorf("%q in a session of %q: %v", in[0], in[1], got)
+		}
 	}
 }

@@ -30,6 +30,16 @@ func TestSavedMachine(t *testing.T) {
 	click("Add Machine")
 	tt.Frame()
 	tt.Type("Build box")
+	// A host ssh does not take is refused, and may be put right.
+	if err := tt.Focus("Machine's host"); err != nil {
+		t.Fatal(err)
+	}
+	a.machineDraft.host.Set("bad host")
+	click("Save")
+	if a.machineDraft == nil || a.machineDraft.err == "" || len(prefs.Machines) != 0 {
+		t.Fatal("a bad host was saved")
+	}
+	a.machineDraft.host.Set("")
 	for _, f := range []struct{ field, text string }{{"Machine's host", "test-host"}, {"Machine's start directory", "~/src"}} {
 		if err := tt.Focus(f.field); err != nil {
 			t.Fatal(err)

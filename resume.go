@@ -7,6 +7,7 @@ package main
 import (
 	"slices"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -33,12 +34,23 @@ func (a *App) renewPane(p *Pane) bool {
 	if dir == "" {
 		dir = p.startDir
 	}
-	p.resumes, p.SID = p.SID, ""
-	p.info = rex.SessionInfo{Dir: dir}
+	p.resumes, p.wants, p.SID = p.SID, p.SID, ""
+	p.info = rex.SessionInfo{Dir: dir, Cols: cols, Rows: rows}
 	p.term, p.stream, p.title = nil, nil, ""
+	if p.find.open {
+		// It looked in the terminal that is gone.
+		p.find.open, p.find.asked, p.find.status = false, false, terminal.SearchStatus{}
+		if t := a.tab(); t != nil && t.Focus == p {
+			a.focusReq = p
+		}
+	}
 	p.pending, p.restored, p.opened = true, true, false
 	id := rex.NewID()
-	a.whenHost(p.host, func(c *rex.Client) { a.createRemote(p, c, id, dir, cols, rows) })
+	a.whenHost(p.host, func(c *rex.Client) {
+		if !p.closed {
+			a.createRemote(p, c, id, dir, cols, rows)
+		}
+	})
 	a.touch()
 	return true
 }

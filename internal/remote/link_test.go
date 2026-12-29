@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,14 +28,20 @@ var servers string
 // fakeSSH is the tests' ssh: it runs the command on this machine, as a
 // user whose home is $FAKE_HOME, and notes each run in $FAKE_SSH_LOG.
 // $FAKE_SSH_FAIL makes it fail as ssh does when it cannot log in (auth)
-// or reach the host (net); $FAKE_SSH_JUNK has the login print before the
-// command, as a .bashrc may; $FAKE_SSH_UNAME puts a uname of that answer
+// or reach the host (net), or as ~/.ssh/config has a RemoteCommand
+// (command); $FAKE_SSH_JUNK has the login print before the command, as a
+// .bashrc may, last a title without a new line; $FAKE_SSH_STALL has it ask
+// for the server and take nothing; $FAKE_SSH_UNAME puts a uname of that answer
 // on the PATH. $FAKE_SSH_ASK has it ask, through $SSH_ASKPASS, whether to
 // trust the host's key (hostkey), the password (password, which is
 // $FAKE_SSH_PASSWORD, for which it asks three times) and a one-time code (code, $FAKE_SSH_CODE), in
 // that order, and fail without asking under BatchMode.
 const fakeSSH = `#!/bin/sh
 echo "$*" >> "$FAKE_SSH_LOG"
+case "$FAKE_SSH_FAIL $*" in
+command*RemoteCommand=none*) ;;
+command*) echo "Cannot execute command-line and remote command." >&2; exit 255;;
+esac
 case "$FAKE_SSH_FAIL" in
 auth) echo "me@host: Permission denied (publickey)." >&2; exit 255;;
 net) echo "ssh: connect to host host port 22: Connection refused" >&2; exit 255;;
@@ -60,7 +67,8 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])? " yes;; esa
 fi
 while [ "$1" != "--" ]; do shift; done
 shift 2
-[ -n "$FAKE_SSH_JUNK" ] && echo "Welcome, from .bashrc"
+[ -n "$FAKE_SSH_JUNK" ] && echo "Welcome, from .bashrc" && printf '\033]0;a title\007'
+[ -n "$FAKE_SSH_STALL" ] && { echo "lex-install $(uname -m)"; exec sleep 600; }
 if [ -n "$FAKE_SSH_UNAME" ]; then
 	mkdir -p "$FAKE_HOME/fakebin"
 	printf '#!/bin/sh\ncase "$1" in -m) echo "%s";; *) echo "%s";; esac\n' "${FAKE_SSH_UNAME#* }" "$FAKE_SSH_UNAME" > "$FAKE_HOME/fakebin/uname"
@@ -134,7 +142,7 @@ func newMachine(t *testing.T) *machine {
 	m := &machine{home: home, log: filepath.Join(home, "ssh.log")}
 	t.Setenv("FAKE_HOME", home)
 	t.Setenv("FAKE_SSH_LOG", m.log)
-	for _, k := range []string{"FAKE_SSH_FAIL", "FAKE_SSH_JUNK", "FAKE_SSH_UNAME", "FAKE_SSH_ASK", "FAKE_SSH_PASSWORD", "FAKE_SSH_CODE"} {
+	for _, k := range []string{"FAKE_SSH_FAIL", "FAKE_SSH_JUNK", "FAKE_SSH_STALL", "FAKE_SSH_UNAME", "FAKE_SSH_ASK", "FAKE_SSH_PASSWORD", "FAKE_SSH_CODE"} {
 		t.Setenv(k, "")
 	}
 	return m
@@ -431,5 +439,85 @@ func TestLinkUnsupported(t *testing.T) {
 			t.Errorf("%s: stopped with %v", tc.uname, st.Err)
 		}
 		l.Close()
+	}
+}
+
+// A host with a RemoteCommand in ~/.ssh/config, next to which ssh runs no
+// other command: the link leaves it out, there only.
+func TestLinkRemoteCommand(t *testing.T) {
+	m := newMachine(t)
+	t.Setenv("FAKE_SSH_FAIL", "command")
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if o := l.Options(); len(o) != 0 && m.runs() < 1 {
+		t.Errorf("options %q before ssh said so", o)
+	}
+	sts.waitFor(t, Online)
+	if m.runs() != 2 || !slices.Contains(l.Options(), "RemoteCommand=none") {
+		t.Errorf("%d runs of ssh, options %q", m.runs(), l.Options())
+	}
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Shutdown()
+	c.Close()
+}
+
+// A link that stalls as it sends the server is given up and tried again, and
+// ends at once when it is to.
+func TestLinkStalls(t *testing.T) {
+	newMachine(t)
+	t.Setenv("FAKE_SSH_STALL", "1")
+	was := stallTimeout
+	t.Cleanup(func() { stallTimeout = was })
+	stallTimeout = 500 * time.Millisecond
+	sts := newStatuses()
+	l, err := New("test-host", Options{Servers: servers, OnStatus: sts.add})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := sts.waitFor(t, Waiting); !errors.Is(st.Err, errStalled) {
+		t.Errorf("it says %v", st.Err)
+	}
+	l.Close()
+
+	stallTimeout = time.Hour
+	stalled := func() *Link {
+		t.Helper()
+		l, err := New("test-host", Options{Servers: servers, OnStatus: sts.add})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(10 * time.Second); l.installed() == 0; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("it sends nothing")
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+		return l
+	}
+	l = stalled()
+	t.Setenv("FAKE_SSH_STALL", "")
+	l.Reconnect()
+	sts.waitFor(t, Online)
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Shutdown()
+	c.Close()
+	l.Close()
+
+	t.Setenv("FAKE_SSH_STALL", "1")
+	l = stalled()
+	start := time.Now()
+	l.Close()
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("Close took %v", d)
 	}
 }

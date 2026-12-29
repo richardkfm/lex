@@ -53,6 +53,9 @@ type session struct {
 	clients    map[*attached]struct{}
 	lastOutput time.Time
 	lastInput  time.Time
+	// typedAt is when the user last typed in a window, on a line they have
+	// yet to end (typedLine).
+	typedAt    time.Time
 	resync     *time.Timer
 	exited     bool
 	waited     bool // the process ended with code, exited or not yet
@@ -148,6 +151,7 @@ func newSession(id string, o CreateOptions) (*session, error) {
 	if cols <= 0 || rows <= 0 {
 		cols, rows = 80, 24
 	}
+	cols, rows = saneSize(cols, rows)
 	// "~" is the home directory, as in a saved machine's directory.
 	dir := o.Dir
 	if dir == "" || dir == "~" {
@@ -384,7 +388,7 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 	if cols > 0 && rows > 0 {
 		// The screen reflows to the window's size, which the program
 		// learns next.
-		s.vt.Resize(cols, rows)
+		s.vt.Resize(saneSize(cols, rows))
 	}
 	a.partial = s.modes.alt
 	a.send(s.snapshot())
@@ -424,7 +428,65 @@ func (s *session) attach(conn net.Conn, cols, rows int) {
 func (s *session) typed(p []byte) {
 	gate.RLock()
 	defer gate.RUnlock()
+	if text, ends := typedLine(p); ends || text {
+		s.mu.Lock()
+		s.typedAt = time.Time{}
+		if !ends {
+			s.typedAt = time.Now()
+		}
+		s.mu.Unlock()
+	}
 	s.input(p)
+}
+
+// typedLine tells whether what a window sent is text the user typed or
+// pasted, or ends the line they were typing: Enter, Ctrl+C, Ctrl+D or
+// Ctrl+U. The rest is sequences: other keys, the mouse, and what the
+// terminal answers programs by itself.
+func typedLine(p []byte) (text, ends bool) {
+	if len(p) == 0 {
+		return false, false
+	}
+	if p[0] != 0x1b {
+		switch p[len(p)-1] {
+		case '\r', '\n', 0x03, 0x04, 0x15:
+			return true, true
+		}
+		return true, false
+	}
+	if bytes.HasPrefix(p, []byte(pasteStart)) {
+		return true, false
+	}
+	// Keys as the kitty keyboard protocol sends them: "ESC [ 97 u", and
+	// Enter's 13.
+	if key, ok := bytes.CutPrefix(p, []byte("\x1b[")); ok && len(key) > 1 && key[len(key)-1] == 'u' && key[0] >= '0' && key[0] <= '9' {
+		code := key[:len(key)-1]
+		if i := bytes.IndexAny(code, ";:"); i >= 0 {
+			code = code[:i]
+		}
+		return true, string(code) == "13"
+	}
+	return false, false
+}
+
+// typingPause is how long the user has to have typed nothing for a send to
+// type into the pane: it would end up in the middle of their line, and its
+// Enter run that.
+const typingPause = 2 * time.Second
+
+const userTypes = "the user is typing in that pane"
+
+// UserTypes tells whether a send failed as the user is typing in the pane.
+func UserTypes(err error) bool { return err != nil && strings.HasPrefix(err.Error(), userTypes) }
+
+// typing is the error of a send while the user types, or nil.
+func (s *session) typing() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exited || time.Since(s.typedAt) >= typingPause {
+		return nil
+	}
+	return errors.New(userTypes + ": nothing was sent")
 }
 
 func (s *session) input(p []byte) error {
@@ -441,8 +503,19 @@ func (s *session) input(p []byte) error {
 
 var errExited = errors.New("the pane's program has exited")
 
+// maxSide is the most columns or rows a terminal has: more than any screen
+// shows, and few enough for the memory.
+const maxSide = 4096
+
+// saneSize keeps the size a client asks for within what a terminal can have:
+// one bad number must not end the server, and with it every session.
+func saneSize(cols, rows int) (int, int) {
+	return min(max(cols, 1), maxSide), min(max(rows, 1), maxSide)
+}
+
 // resize sets the size of the terminal and reports whether it changed.
 func (s *session) resize(cols, rows int) bool {
+	cols, rows = saneSize(cols, rows)
 	s.mu.Lock()
 	changed := cols != s.cols || rows != s.rows
 	s.cols, s.rows = cols, rows

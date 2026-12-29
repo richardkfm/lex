@@ -395,3 +395,95 @@ func TestSendWhileBlocked(t *testing.T) {
 		t.Errorf("blocked as the text was typed: %v", err)
 	}
 }
+
+// What a window sends is told apart: what the user types, and what is no
+// text of theirs.
+func TestTypedLine(t *testing.T) {
+	for in, want := range map[string][2]bool{
+		"a": {true, false}, "ls -l": {true, false}, "é": {true, false}, "\x7f": {true, false},
+		"\r": {true, true}, "ls\r": {true, true}, "\x03": {true, true}, "\x15": {true, true},
+		"\x1b[200~text\x1b[201~": {true, false},
+		"\x1b[97u":               {true, false}, "\x1b[97;1:3u": {true, false}, "\x1b[13u": {true, true}, "\x1b[13;1:3u": {true, true},
+		"": {}, "\x1b": {}, "\x1b[": {}, "\x1b[I": {}, "\x1b[O": {}, "\x1b[A": {}, "\x1b[?0u": {}, "\x1b[24;80R": {},
+		"\x1b[<35;10;10M": {}, "\x1b[?62;22c": {}, "\x1b]11;rgb:0/0/0\x1b\\": {},
+	} {
+		if text, ends := typedLine([]byte(in)); text != want[0] || ends != want[1] {
+			t.Errorf("%q: %v %v, want %v", in, text, ends, want)
+		}
+	}
+}
+
+// A send waits while the user types in the pane's window, and does not end
+// up in their line; what only stops goes at once.
+func TestSendWhileTyping(t *testing.T) {
+	c := sendServer(t)
+	id := shSession(t, c, `while read x; do echo "got [$x]"; done`)
+	st := c.Stream(id, 80, 24)
+	defer st.Close()
+	out := readAll(st)
+	if !eventually(5*time.Second, func() bool { return infoOf(c, id).Attached == 1 }) {
+		t.Fatal("no window")
+	}
+	st.Write([]byte("mine "))
+	out.waitFor(t, 0, "mine ")
+	if err := c.sendOnce(id, []byte("theirs"), SendOptions{Enter: true}); !UserTypes(err) {
+		t.Errorf("while the user types: %v", err)
+	}
+	start := time.Now()
+	sent := make(chan error, 1)
+	go func() { sent <- c.SendEnter(id, []byte("theirs"), false) }()
+	for range 4 {
+		time.Sleep(300 * time.Millisecond)
+		st.Write([]byte("x"))
+	}
+	st.Write([]byte("\r"))
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > typingPause {
+		t.Errorf("it waited %v, though the line ended", d)
+	}
+	if !eventually(5*time.Second, shows(c, id, "got [theirs]")) || !shows(c, id, "got [mine xxxx]")() {
+		cp, _ := c.Capture(id, 0, true)
+		t.Errorf("the lines were mixed: %q", cp.Text)
+	}
+	// A line left unfinished holds a send only while the user goes on.
+	st.Write([]byte("left"))
+	out.waitFor(t, 0, "left")
+	start = time.Now()
+	if err := c.Send(id, []byte("!\r"), false); err != nil {
+		t.Error(err)
+	}
+	if d := time.Since(start); d < typingPause/2 || d > 2*typingPause {
+		t.Errorf("it waited %v", d)
+	}
+	st.Write([]byte("x"))
+	time.Sleep(100 * time.Millisecond)
+	if err := c.sendOnce(id, []byte{3}, SendOptions{Keys: true}); err != nil {
+		t.Errorf("Ctrl+C: %v", err)
+	}
+}
+
+// A size no terminal has does not end the server.
+func TestAbsurdSize(t *testing.T) {
+	c := sendServer(t)
+	id := shSession(t, c, "echo here; sleep 60")
+	if !eventually(5*time.Second, shows(c, id, "here")) {
+		t.Fatal("it does not run")
+	}
+	for _, size := range [][2]int{{-5, -5}, {0, 0}, {80, -1}, {1 << 30, 3}, {3, 1 << 30}} {
+		if err := c.Resize(id, size[0], size[1]); err != nil {
+			t.Errorf("%v: %v", size, err)
+		}
+		if _, err := c.Capture(id, 0, false); err != nil {
+			t.Fatalf("capture at %v: %v", size, err)
+		}
+		if in := infoOf(c, id); in.Cols < 1 || in.Rows < 1 || in.Cols > maxSide || in.Rows > maxSide {
+			t.Errorf("%v: it is %d×%d", size, in.Cols, in.Rows)
+		}
+	}
+	c.Resize(id, 80, 24)
+	if in := infoOf(c, id); in.Cols != 80 || in.Rows != 24 || in.Exited {
+		t.Errorf("after it: %+v", in)
+	}
+}

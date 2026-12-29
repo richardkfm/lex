@@ -138,6 +138,7 @@ func (a *App) saveMachine() {
 		Label: strings.TrimSpace(d.label.Peek()), Host: strings.TrimSpace(d.host.Peek()),
 		Dir: strings.TrimSpace(d.dir.Peek()), Color: d.color, AtLaunch: d.atLaunch,
 	}
+	d.err = "" // of the last try
 	switch {
 	case !checkHostName(m.Host):
 		d.err = "Enter the host as ssh takes it: a name of ~/.ssh/config, host or user@host."
