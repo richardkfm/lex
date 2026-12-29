@@ -174,6 +174,8 @@ func TestLinkOwnArchive(t *testing.T) {
 	}
 	none := t.TempDir() // a build from source, without servers
 	cache := filepath.Join(t.TempDir(), "cache")
+	arm := append([]byte("\x7fELF"), make([]byte, 60)...)
+	arm[18] = 40 // e_machine, of 32-bit ARM
 	for i := range 2 {
 		m := newMachine(t)
 		sts := newStatuses()
@@ -193,6 +195,7 @@ func TestLinkOwnArchive(t *testing.T) {
 				{[]byte("not gzip"), "not an archive of Lex's server"},
 				{gzipTar(t, map[string][]byte{"lex-server": []byte("x")}), "it has no libghostty-vt.so"},
 				{gzipTar(t, map[string][]byte{"lex-server": []byte("#!/bin/sh"), "libghostty-vt.so": nil}), "not a Linux program"},
+				{gzipTar(t, map[string][]byte{"lex-server": arm, "libghostty-vt.so": nil}), "is for ARM, not for " + runtime.GOARCH},
 			} {
 				if err := l.UseArchive(bad.tgz); err == nil || !strings.Contains(err.Error(), bad.want) {
 					t.Errorf("a bad archive: %v, want %q", err, bad.want)

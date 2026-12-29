@@ -3,10 +3,11 @@ package remote
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -254,15 +255,17 @@ func unpack(tgz []byte) (map[string][]byte, error) {
 	return files, nil
 }
 
-// checkArch tells whether exe is a Linux program for arch.
+// checkArch tells whether exe is a Linux program for arch, by the start of
+// its ELF header: debug/elf would do, for 170 KB of Lex.
 func checkArch(exe []byte, arch string) error {
-	f, err := elf.NewFile(bytes.NewReader(exe))
-	if err != nil {
+	if len(exe) < 64 || string(exe[:4]) != "\x7fELF" {
 		return errors.New("its lex-server is not a Linux program")
 	}
-	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
-	if f.Machine != want {
-		return fmt.Errorf("its lex-server is for %s, not for %s", strings.TrimPrefix(f.Machine.String(), "EM_"), arch)
+	// Little-endian, as both arches' programs are.
+	machine := binary.LittleEndian.Uint16(exe[18:])
+	name := map[uint16]string{62: "X86_64", 183: "AARCH64", 3: "386", 40: "ARM", 243: "RISCV"}[machine]
+	if want := map[string]uint16{"amd64": 62, "arm64": 183}[arch]; machine != want {
+		return fmt.Errorf("its lex-server is for %s, not for %s", cmp.Or(name, fmt.Sprintf("machine %d", machine)), arch)
 	}
 	return nil
 }

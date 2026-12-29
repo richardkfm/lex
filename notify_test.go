@@ -194,6 +194,23 @@ func TestCloseTabEndsItsNews(t *testing.T) {
 	}
 }
 
+// A program that goes on printing changes nothing a pane shows, so that the
+// polls leave the window alone; the pane still hears of it.
+func TestPrintingShowsNothingNew(t *testing.T) {
+	a := newNoteApp(t, 1)
+	a.set(0, rex.StateWorking, "")
+	a.poll()
+	in := a.infos[a.panes[0].SID]
+	in.Output, in.LastOutput, in.LastInput = in.Output+1, a.at, a.at
+	a.infos[in.ID] = in
+	if a.apply("", a.infos) {
+		t.Error("output alone redraws the window")
+	}
+	if got := a.panes[0].info; got.Output != in.Output || !got.LastInput.Equal(a.at) {
+		t.Errorf("the pane has %+v", got)
+	}
+}
+
 // A pane that comes into view drops the word for what its program is done
 // with, and shows so.
 func TestSeenStatusShows(t *testing.T) {

@@ -43,6 +43,12 @@ type bgSource struct {
 	err  error
 }
 
+// bgKey is what the background is made from: a picture, and its blur.
+type bgKey struct {
+	path string
+	blur int
+}
+
 // maxBackground is the longest side a picture keeps: larger ones are
 // shrunk once read, as no screen shows more of them.
 const maxBackground = 3840
@@ -74,12 +80,10 @@ func (a *App) backdropShown() *backdrop {
 	if path == "" {
 		return nil
 	}
-	blur := prefs.backgroundBlur()
-	key := fmt.Sprintf("%d|%s", blur, path)
-	if a.bgKey != key {
+	if key := (bgKey{path, prefs.backgroundBlur()}); a.bgKey != key {
 		a.bgKey = key
 		gen := a.bgGen.Add(1)
-		go a.loadBackground(path, blur, key, gen)
+		go a.loadBackground(key, gen)
 	}
 	if a.bg != nil && a.bg.path == path {
 		return a.bg
@@ -89,18 +93,18 @@ func (a *App) backdropShown() *backdrop {
 
 // loadBackground reads and blurs the picture, off the main thread, and
 // gives it to the window unless the settings asked for another since.
-func (a *App) loadBackground(path string, blur int, key string, gen int64) {
-	src := a.backgroundSource(path, gen)
+func (a *App) loadBackground(key bgKey, gen int64) {
+	src := a.backgroundSource(key.path, gen)
 	if a.bgGen.Load() != gen {
 		return
 	}
-	b := &backdrop{path: path, w: src.w, h: src.h}
+	b := &backdrop{path: key.path, w: src.w, h: src.h}
 	if src.err != nil {
 		b.err = src.err.Error()
 	} else {
 		img := src.img
-		if blur > 0 {
-			img = blurred(img, float64(blur))
+		if key.blur > 0 {
+			img = blurred(img, float64(key.blur))
 		}
 		b.bmp = ui.NewBitmap(img)
 	}
@@ -294,7 +298,7 @@ func (a *App) setBackground(path string) {
 // dropBackground lets go of the picture last drawn, which can take tens of
 // megabytes: choosing it again reads it anew.
 func (a *App) dropBackground() {
-	a.bg, a.bgKey = nil, ""
+	a.bg, a.bgKey = nil, bgKey{}
 	a.bgGen.Add(1) // what is on its way comes for nothing
 	go func() {
 		// One being read holds the lock meanwhile.

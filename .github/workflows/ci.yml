@@ -164,6 +164,9 @@ jobs:
           jq --arg v "$version" '.version = $v' mygo.json > mygo.json.new
           mv mygo.json.new mygo.json
       - name: Build
+        # Lex shows no web page: MyGo's code for them stays out.
+        env:
+          GOFLAGS: -tags=mygo_nowebview
         run: go tool mygo build -platform windows/amd64,linux/amd64
       - name: Pack the AppImage
         run: sh tools/appimage.sh
@@ -212,6 +215,8 @@ jobs:
       # Signed ad hoc, mygo's default without macos.signingIdentity: not
       # notarized, so macOS asks before opening it the first time.
       - name: Build
+        env:
+          GOFLAGS: -tags=mygo_nowebview
         run: go tool mygo build -platform darwin/arm64
       - name: Collect the disk image
         run: |

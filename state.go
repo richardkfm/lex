@@ -190,7 +190,7 @@ type App struct {
 	// bgSrc is the picture last decoded. bgShown tells that the frame
 	// draws one, so that the panes are translucent.
 	bg      *backdrop
-	bgKey   string
+	bgKey   bgKey
 	bgGen   atomic.Int64
 	bgMu    sync.Mutex
 	bgSrc   *bgSource
@@ -1122,7 +1122,7 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 			}
 			was := p.info
 			p.info = in
-			if !reflect.DeepEqual(was, in) {
+			if !sameShown(was, in) {
 				shown = true
 			}
 			// A program that ran a while and finished out of sight
@@ -1157,6 +1157,14 @@ func (a *App) apply(host string, byID map[string]rex.SessionInfo) (shown bool) {
 		a.save()
 	}
 	return shown
+}
+
+// sameShown tells whether a pane shows the same for both. When a session
+// last printed or was typed into, and how much it printed, shows nowhere:
+// they would redraw the window at every poll while a program prints.
+func sameShown(was, in rex.SessionInfo) bool {
+	was.LastOutput, was.LastInput, was.Output = in.LastOutput, in.LastInput, in.Output
+	return reflect.DeepEqual(was, in)
 }
 
 // focusedWin tells whether the window has the keyboard focus.

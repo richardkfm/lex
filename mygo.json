@@ -6,6 +6,7 @@
   "out": "build",
   "macos": { "minimumSystemVersion": "13.0" },
   "linux": {
+    "webview": false,
     "comment": "A terminal of tabs, split panes and sessions that outlive the app",
     "categories": ["System", "TerminalEmulator"]
   }
