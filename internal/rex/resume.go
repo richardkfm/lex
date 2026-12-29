@@ -427,12 +427,7 @@ func loadResumes() map[string]*resumeRecord {
 // s.mu is held.
 func (s *Server) saveResumes() {
 	b, _ := json.Marshal(s.resumes)
-	tmp := resumePath() + ".tmp"
-	err := os.WriteFile(tmp, b, 0o600)
-	if err == nil {
-		err = os.Rename(tmp, resumePath())
-	}
-	if err != nil {
+	if err := writeOver(resumePath(), b, 0o600); err != nil {
 		log.Printf("rex: noting the agents: %v", err)
 	}
 }

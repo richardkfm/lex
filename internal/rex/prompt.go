@@ -1,9 +1,7 @@
 package rex
 
 import (
-	"bytes"
-	"embed"
-	"io/fs"
+	_ "embed"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,31 +20,46 @@ import (
 // PromptOhMyPosh asks for Oh My Posh in Lex's theme.
 const PromptOhMyPosh = "omp"
 
-//go:embed all:prompt
-var promptFiles embed.FS
+// The files that start shells with the prompt, one by one: an embed.FS of
+// the directory would add 28 KB to lex-server.
+var (
+	//go:embed prompt/lex.omp.json
+	promptTheme string
+	//go:embed prompt/bashrc
+	promptBashrc string
+	//go:embed prompt/zsh/.zshenv
+	promptZshenv string
+	//go:embed prompt/zsh/.zprofile
+	promptZprofile string
+	//go:embed prompt/zsh/.zshrc
+	promptZshrc string
+)
+
+var promptFiles = []struct{ path, text string }{
+	{"lex.omp.json", promptTheme},
+	{"bashrc", promptBashrc},
+	{"zsh/.zshenv", promptZshenv},
+	{"zsh/.zprofile", promptZprofile},
+	{"zsh/.zshrc", promptZshrc},
+}
 
 // promptDir returns the directory of the files that start shells with
 // the prompt, written anew where they changed.
 func promptDir() (string, error) {
 	dir := filepath.Join(Dir(), "prompt")
-	err := fs.WalkDir(promptFiles, "prompt", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, err := promptFiles.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		to := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(path, "prompt/")))
-		if old, err := os.ReadFile(to); err == nil && bytes.Equal(old, b) {
-			return nil
+	for _, f := range promptFiles {
+		to := filepath.Join(dir, filepath.FromSlash(f.path))
+		if old, err := os.ReadFile(to); err == nil && string(old) == f.text {
+			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-			return err
+			return "", err
 		}
-		return os.WriteFile(to, b, 0o600)
-	})
-	return dir, err
+		if err := os.WriteFile(to, []byte(f.text), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // ohMyPoshInit are the commands that load Oh My Posh, in fish and in

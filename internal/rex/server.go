@@ -3,7 +3,6 @@
 package rex
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +23,7 @@ import (
 // Server owns the sessions.
 type Server struct {
 	createMu sync.Mutex
+	layoutMu sync.Mutex // held as the layout is written
 	mu       sync.Mutex
 	sessions map[string]*session
 	order    []string
@@ -86,22 +86,26 @@ func Serve() error {
 }
 
 func newServer(ln net.Listener, lock *os.File, started time.Time) *Server {
-	return &Server{
+	s := &Server{
 		sessions: map[string]*session{}, started: started, ln: ln, lock: lock,
 		hostDone: make(chan struct{}), idleFrom: time.Now(), quit: make(chan struct{}),
 		conns: map[*lineConn]struct{}{}, parked: make(chan struct{}, 1),
 		resumes: loadResumes(),
 	}
+	// Before any request: those an upgrade brings along come before serve.
+	if b, err := os.ReadFile(layoutPath()); err == nil && json.Valid(b) {
+		s.layout = b
+	}
+	s.exe, s.exeTime = Executable()
+	return s
 }
+
+func layoutPath() string { return filepath.Join(Dir(), "layout.json") }
 
 // serve serves until the server is shut down.
 func (s *Server) serve() error {
 	ln := s.ln
 	sock, shared := socketPath()
-	if b, err := os.ReadFile(filepath.Join(Dir(), "layout.json")); err == nil && json.Valid(b) {
-		s.layout = b
-	}
-	s.exe, s.exeTime = Executable()
 	if err := writeShim(shimDir(), binPath()); err != nil {
 		log.Printf("rex: the lex command: %v", err)
 	}
@@ -120,16 +124,10 @@ func (s *Server) serve() error {
 		if err != nil {
 			select {
 			case <-s.quit:
-				s.mu.Lock()
-				all := make([]*session, 0, len(s.sessions))
-				for _, ss := range s.sessions {
-					all = append(all, ss)
-				}
-				s.mu.Unlock()
 				// All at once: one may take a second, and Lex may
 				// open again meanwhile.
 				var wg sync.WaitGroup
-				for _, ss := range all {
+				for _, ss := range s.all() {
 					wg.Go(ss.kill)
 				}
 				wg.Wait()
@@ -210,12 +208,28 @@ func (s *Server) forgetExited(keep time.Duration) {
 		if ss.kept() {
 			ss.vt.Close()
 		}
-		delete(s.sessions, id)
-		s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
-		if len(s.sessions) == 0 {
-			s.idleFrom = time.Now()
-		}
+		s.remove(id)
 	}
+}
+
+// remove forgets the session id; s.mu is held.
+func (s *Server) remove(id string) {
+	delete(s.sessions, id)
+	s.order = slices.DeleteFunc(s.order, func(o string) bool { return o == id })
+	if len(s.sessions) == 0 {
+		s.idleFrom = time.Now()
+	}
+}
+
+// all returns the sessions, in order.
+func (s *Server) all() []*session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := make([]*session, 0, len(s.order))
+	for _, id := range s.order {
+		all = append(all, s.sessions[id])
+	}
+	return all
 }
 
 func (s *Server) shutdown() { s.quitOnce.Do(func() { close(s.quit) }) }
@@ -374,29 +388,22 @@ func (s *Server) end(ss *session) {
 	defer s.forgetResume(ss.id) // last, as info notes agents until it is gone
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.sessions, ss.id)
-	s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == ss.id })
-	if len(s.sessions) == 0 {
-		s.idleFrom = time.Now()
-	}
+	s.remove(ss.id)
 }
 
 func (s *Server) do(req Request) (any, error) {
 	switch req.Op {
 	case "hello":
+		var host HostInfo
 		select {
 		case <-s.hostDone:
+			host = s.host
 		case <-time.After(3 * time.Second):
 		}
-		return Hello{Version: ProtocolVersion, PID: os.Getpid(), Started: s.started, Host: s.host, Exe: s.exe, ExeTime: s.exeTime,
+		return Hello{Version: ProtocolVersion, PID: os.Getpid(), Started: s.started, Host: host, Exe: s.exe, ExeTime: s.exeTime,
 			App: AppVersion, Upgrades: Upgradable}, nil
 	case "list":
-		s.mu.Lock()
-		all := make([]*session, 0, len(s.order))
-		for _, id := range s.order {
-			all = append(all, s.sessions[id])
-		}
-		s.mu.Unlock()
+		all := s.all()
 		infos := make([]SessionInfo, len(all))
 		for i, ss := range all {
 			infos[i] = s.info(ss)
@@ -498,14 +505,15 @@ func (s *Server) do(req Request) (any, error) {
 		if !json.Valid(req.Layout) {
 			return nil, errors.New("layout is not JSON")
 		}
-		l := bytes.Clone(req.Layout)
+		// One at a time, or two windows' would mix in the file; and not
+		// under s.mu, which a slow disk would hold up every pane with.
+		s.layoutMu.Lock()
+		defer s.layoutMu.Unlock()
 		s.mu.Lock()
-		s.layout = l
+		s.layout = req.Layout
 		s.mu.Unlock()
-		path := filepath.Join(Dir(), "layout.json")
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, l, 0o600); err == nil {
-			os.Rename(tmp, path)
+		if err := writeOver(layoutPath(), req.Layout, 0o600); err != nil {
+			log.Printf("rex: noting the layout: %v", err)
 		}
 		return nil, nil
 	case "send", "sendEnter":

@@ -9,10 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var serverBuilds struct {
@@ -471,6 +474,23 @@ func TestShutdownWhileUpgrading(t *testing.T) {
 				t.Fatalf("round %d: the server said that it ends, and goes on", i)
 			}
 		}
+	}
+}
+
+// A handover cut short is none, rather than one of no sessions whose lock
+// and socket are descriptor 0.
+func TestHandoverCutShort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "handover")
+	if err := os.WriteFile(path, []byte(`{"from":"/lex-server","sess`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(path, unix.O_RDONLY, 0) // takeHandover closes it
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(upgradeEnv, strconv.Itoa(fd))
+	if h := takeHandover(); h != nil {
+		t.Errorf("it was taken for %+v", h)
 	}
 }
 

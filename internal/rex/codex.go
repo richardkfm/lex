@@ -153,13 +153,26 @@ func ReplaceFile(path string, b []byte, mode os.FileMode) error {
 	if err == nil {
 		err = os.Chmod(tmp, mode) // which the umask took from
 	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
 	if err != nil {
 		os.Remove(tmp)
-		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	return err
+}
+
+// writeOver writes a file of Lex's own at once, so that a write cut short
+// leaves the one it was. Unlike ReplaceFile, it follows no link and gives
+// the file mode.
+func writeOver(path string, b []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	err := os.WriteFile(tmp, b, mode)
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return err
 	}
-	return nil
+	return err
 }

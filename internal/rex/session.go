@@ -175,6 +175,7 @@ func newSession(id string, o CreateOptions) (*session, error) {
 	s.status.token = token
 	if err := s.emulate(); err != nil {
 		p.hangup()
+		go p.wait() // or it would stay a zombie
 		return nil, err
 	}
 	s.run()
@@ -318,7 +319,7 @@ func (s *session) readOutput() {
 	for {
 		n, err := s.p.read(buf)
 		if n > 0 {
-			data := append([]byte(nil), buf[:n]...)
+			data := buf[:n] // which nothing below keeps
 			s.mu.Lock()
 			s.vt.Feed(data)
 			s.modes.feed(data)
@@ -513,29 +514,32 @@ func saneSize(cols, rows int) (int, int) {
 	return min(max(cols, 1), maxSide), min(max(rows, 1), maxSide)
 }
 
-// resize sets the size of the terminal and reports whether it changed.
-func (s *session) resize(cols, rows int) bool {
+// resize sets the size of the terminal.
+func (s *session) resize(cols, rows int) {
 	cols, rows = saneSize(cols, rows)
 	s.mu.Lock()
-	changed := cols != s.cols || rows != s.rows
+	if cols == s.cols && rows == s.rows {
+		s.mu.Unlock()
+		return
+	}
 	s.cols, s.rows = cols, rows
 	exited := s.exited
-	if changed {
-		s.vt.Resize(cols, rows)
-		// Once the program drew its screen at the new size, the windows
-		// get it again.
-		if s.resync == nil {
-			s.resync = time.AfterFunc(resyncDelay, s.resyncScreen)
-		} else {
-			s.resync.Reset(resyncDelay)
-		}
+	s.vt.Resize(cols, rows)
+	// Once the program drew its screen at the new size, the windows get it
+	// again.
+	if s.resync == nil {
+		s.resync = time.AfterFunc(resyncDelay, s.resyncScreen)
+	} else {
+		s.resync.Reset(resyncDelay)
 	}
 	s.mu.Unlock()
-	if changed && !exited {
+	if !exited {
 		s.p.resize(cols, rows)
 	}
-	return changed
 }
+
+// showAlternate shows a cleared alternate screen.
+const showAlternate = "\x1b[?1049h\x1b[H\x1b[2J"
 
 // resyncDelay is how long after the last resize the screen of a
 // full-screen program is sent again.
@@ -558,7 +562,7 @@ func (s *session) resyncScreen() {
 		return
 	}
 	// Clear the alternate screen the window shows, then draw it anew.
-	msg := append([]byte("\x1b[?1049h\x1b[H\x1b[2J"), snap...)
+	msg := append([]byte(showAlternate), snap...)
 	for a := range s.clients {
 		if !a.send(msg) {
 			a.finish()

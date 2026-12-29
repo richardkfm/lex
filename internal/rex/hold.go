@@ -64,12 +64,7 @@ type lineConn struct {
 
 // lines follows a connection, which sent read already.
 func (s *Server) lines(conn net.Conn, read []byte) *lineConn {
-	var r *bufio.Reader
-	if len(read) > 0 {
-		r = bufio.NewReaderSize(&readFirst{read, conn}, 64<<10)
-	} else {
-		r = bufio.NewReaderSize(conn, 64<<10)
-	}
+	r := bufio.NewReaderSize(&readFirst{read, conn}, 64<<10)
 	c := &lineConn{conn: conn, r: r, parked: make(chan struct{}, 1), gone: make(chan struct{})}
 	s.mu.Lock()
 	s.conns[c] = struct{}{}

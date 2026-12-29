@@ -1,11 +1,10 @@
 package rex
 
 import (
-	"bufio"
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -33,14 +32,8 @@ func authorize(key string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	sc := bufio.NewScanner(bytes.NewReader(old))
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		for _, w := range strings.Fields(sc.Text()) {
-			if w == f[1] {
-				return nil
-			}
-		}
+	if slices.Contains(strings.Fields(string(old)), f[1]) {
+		return nil
 	}
 	line := strings.Join(f, " ") + "\n"
 	if len(old) > 0 && old[len(old)-1] != '\n' {

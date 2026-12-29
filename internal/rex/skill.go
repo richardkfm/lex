@@ -61,15 +61,13 @@ func InstallSkill(dir string, text []byte) error {
 		return nil
 	case err == nil && !bytes.Contains(b, []byte(skillMark)):
 		return ErrForeignSkill
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err // it cannot tell whose it is
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, text, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeOver(path, text, 0o644)
 }
 
 // RemoveSkill removes the skill Lex wrote into dir, and dir once it is

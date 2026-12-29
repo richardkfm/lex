@@ -79,9 +79,7 @@ func ConnectWith(o Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := newClient(conn)
-	c.dial, c.reconnect, c.onStatus = o.Dial, o.Reconnect, o.OnStatus
-	return c, nil
+	return newClient(conn, o), nil
 }
 
 // Connect connects to the server, starting one in the background when
@@ -91,7 +89,7 @@ func Connect() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn), nil
+	return newClient(conn, Options{Dial: localDial}), nil
 }
 
 // dialServer connects to the server's socket, starting a server in the
@@ -133,13 +131,14 @@ func Dial() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn), nil
+	return newClient(conn, Options{Dial: localDial}), nil
 }
 
-func newClient(conn net.Conn) *Client {
+func newClient(conn net.Conn, o Options) *Client {
 	c := &Client{
-		conn: conn, dial: localDial, pending: map[int64]chan Response{},
-		up: make(chan struct{}), stop: make(chan struct{}), closed: make(chan struct{}),
+		conn: conn, dial: o.Dial, reconnect: o.Reconnect, onStatus: o.OnStatus,
+		pending: map[int64]chan Response{},
+		up:      make(chan struct{}), stop: make(chan struct{}), closed: make(chan struct{}),
 	}
 	close(c.up)
 	go c.read(conn)
@@ -240,6 +239,7 @@ func (c *Client) waitOnline() error {
 func (c *Client) read(conn net.Conn) {
 	for {
 		err := c.readConn(conn)
+		conn.Close() // or the link to another machine keeps its lost stream
 		select {
 		case <-c.stop:
 		default:
@@ -313,7 +313,7 @@ func (c *Client) redial() net.Conn {
 // readConn reads the responses of conn until it fails, and then fails
 // the requests waiting.
 func (c *Client) readConn(conn net.Conn) error {
-	r := bufio.NewReaderSize(conn, 1<<20)
+	r := bufio.NewReaderSize(conn, 64<<10) // longer lines take more
 	for {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
@@ -587,11 +587,17 @@ func (c *Client) Stream(sid string, cols, rows int) *Stream {
 
 // dialAttach connects to the server and attaches to the session.
 func (s *Stream) dialAttach(cols, rows int) (net.Conn, error) {
-	conn, err := s.c.dial()
+	return s.c.open(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
+}
+
+// open makes a connection of its own to the server for what first, its
+// first line, asks, and returns it once the server agreed.
+func (c *Client) open(first any) (net.Conn, error) {
+	conn, err := c.dial()
 	if err != nil {
 		return nil, err
 	}
-	b, _ := json.Marshal(Attach{Op: "attach", SID: s.sid, Cols: cols, Rows: rows})
+	b, _ := json.Marshal(first)
 	if _, err = conn.Write(append(b, '\n')); err == nil {
 		err = readOK(conn)
 	}
@@ -739,7 +745,7 @@ func (s *Stream) sync() error {
 	return s.c.Resize(s.sid, cols, rows)
 }
 
-// readOK reads the server's answer to an attach, a byte at a time so as
+// readOK reads the server's answer to open, a byte at a time so as
 // to read nothing past it.
 func readOK(conn net.Conn) error {
 	var line []byte
