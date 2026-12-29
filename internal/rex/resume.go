@@ -525,10 +525,21 @@ func (s *Server) takeOver(old, id string, r *resumeRecord) {
 	s.saveResumes()
 }
 
+// atShell tells whether an idle session's program is a shell, and not
+// another that took its place (exec), which would take the command for input
+// of its own.
+func atShell(in SessionInfo) bool {
+	switch strings.TrimSuffix(strings.ToLower(in.Program), ".exe") {
+	case "", "sh", "bash", "dash", "zsh", "ksh", "ash", "busybox", "fish", "nu", "elvish", "xonsh", "pwsh", "powershell", "cmd":
+		return true
+	}
+	return isShell(in.Program, in.Shell)
+}
+
 // resume types what the session offers into its shell, at its prompt. It
 // offers it no more, whether or not the agent starts.
 func (s *Server) resume(ss *session) error {
-	if !ss.info().Idle {
+	if in := ss.info(); !in.Idle || !atShell(in) {
 		return errors.New("another program runs in this pane")
 	}
 	s.mu.Lock()
@@ -544,7 +555,9 @@ func (s *Server) resume(ss *session) error {
 	switch strings.TrimSuffix(strings.ToLower(ss.shell), ".exe") {
 	case "cmd", "powershell", "pwsh":
 	default:
-		text = "\x15" + text // Ctrl+U: not after what is typed there
+		// Ctrl+E and Ctrl+U, which takes out what is before the cursor: not
+		// next to what is typed there.
+		text = "\x05\x15" + text
 	}
 	return ss.send([]byte(text), SendOptions{Enter: true, Answer: true})
 }
