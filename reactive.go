@@ -92,27 +92,16 @@ func (a *App) post(fn func()) {
 	}
 }
 
-// start takes the window's context, which the goroutines then post to,
-// and runs what they posted before it.
+// start takes the window's context, which the goroutines then post to, as
+// goes what they posted before it: the view being made only reads.
 func (a *App) start(c *ui.Context) {
 	a.postMu.Lock()
+	defer a.postMu.Unlock()
 	a.ctx = c
-	a.postMu.Unlock()
-	a.runPosted()
-}
-
-// runPosted runs what was posted while no view ran.
-func (a *App) runPosted() {
-	a.postMu.Lock()
-	fns := a.posted
+	for _, fn := range a.posted {
+		c.Post(fn)
+	}
 	a.posted = nil
-	a.postMu.Unlock()
-	for _, fn := range fns {
-		fn()
-	}
-	if len(fns) > 0 {
-		a.touch()
-	}
 }
 
 // changed notes that the layout changed, to save it soon, and shows it.

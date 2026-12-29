@@ -454,3 +454,14 @@ func TestVersionLabel(t *testing.T) {
 		}
 	}
 }
+
+// runPosted runs what was posted in an app without a view.
+func (a *App) runPosted() {
+	a.postMu.Lock()
+	fns := a.posted
+	a.posted = nil
+	a.postMu.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}

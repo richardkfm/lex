@@ -11,7 +11,7 @@ the color of the text, whatever color the files carry.
 
 | File | From |
 |---|---|
-| `configure.svg`, `edit-find.svg`, `list-add.svg`, `list-remove.svg`, `quickopen.svg` | Breeze `icons/actions/16/` |
+| `configure.svg`, `edit-find.svg`, `list-add.svg`, `quickopen.svg` | Breeze `icons/actions/16/` |
 | `view-fullscreen.svg`, `view-restore.svg` | Breeze `icons/actions/16/` |
 | `view-split-left-right.svg`, `view-split-top-bottom.svg` | Breeze `icons/actions/16/` |
 | `window-close.svg`, `window-maximize.svg`, `window-minimize.svg`, `window-restore.svg` | Breeze `icons/actions/16/` |
@@ -24,5 +24,6 @@ the color of the text, whatever color the files carry.
 
 `terminal-prompt.svg` is the `$_` of `utilities-terminal.svg` alone, for
 the tiles of tabs, which are the terminal's square themselves.
-`node-hex.svg`, Node's hexagon, and `activity-pulse.svg`, the pulse on the
-tiles of monitors, are Lex's own.
+`node-hex.svg`, Node's hexagon, `activity-pulse.svg`, the pulse on the
+tiles of monitors, and `list-remove.svg`, a minus where Breeze has a cross,
+are Lex's own.
