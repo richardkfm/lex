@@ -22,15 +22,10 @@ const (
 // CodexAgentsPath is Codex's AGENTS.md: in ~/.codex, or in the directory
 // CODEX_HOME names.
 func CodexAgentsPath() (string, error) {
-	base := os.Getenv("CODEX_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		base = filepath.Join(home, ".codex")
+	if base := os.Getenv("CODEX_HOME"); base != "" {
+		return filepath.Join(base, "AGENTS.md"), nil
 	}
-	return filepath.Join(base, "AGENTS.md"), nil
+	return homePath(".codex/AGENTS.md")
 }
 
 // ErrCodexUnended is the error for Lex's start line in AGENTS.md without
