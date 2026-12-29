@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"lex/internal/rex"
 )
 
 // fetchedServers is a directory of servers as a build that downloads
@@ -72,12 +70,7 @@ func TestLinkFetches(t *testing.T) {
 			l.Download()
 		}
 		sts.waitFor(t, Online)
-		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.Shutdown()
-		c.Close()
+		shutdown(t, l)
 		l.Close()
 		if installs := l.installed(); installs != 1 {
 			t.Errorf("link %d: %d installs", i, installs)
@@ -206,12 +199,7 @@ func TestLinkOwnArchive(t *testing.T) {
 			}
 		}
 		sts.waitFor(t, Online)
-		c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.Shutdown()
-		c.Close()
+		shutdown(t, l)
 		l.Close()
 		if _, err := os.Stat(filepath.Join(m.home, ".local", "share", "lex", "server", id, "lex-server")); err != nil {
 			t.Errorf("link %d: not on the machine: %v", i, err)

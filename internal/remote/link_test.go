@@ -167,6 +167,20 @@ func (l *Link) installed() int {
 	return l.installs
 }
 
+// shutdown ends the machine's server, with a client of its own: one that
+// connects again would at times start another server as this one ends.
+func shutdown(t *testing.T, l *Link) {
+	t.Helper()
+	defer time.AfterFunc(10*time.Second, func() { l.Close() }).Stop() // when it is not online
+	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	c.Shutdown()
+	c.Close()
+}
+
 // statuses collects a link's statuses.
 type statuses struct{ ch chan Status }
 
@@ -270,8 +284,8 @@ func testLink(t *testing.T, m *machine) {
 		t.Fatal(err)
 	}
 	defer func() {
-		c.Shutdown()
 		c.Close()
+		shutdown(t, l)
 	}()
 	sts.waitFor(t, Online)
 	if all, installs := m.runs(), l.installed(); all != 1 || installs != 1 {
@@ -375,12 +389,7 @@ func TestInstallManyProcesses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the unused build is still there: %v", err)
 	}
@@ -414,12 +423,7 @@ func TestLinkAuth(t *testing.T) {
 	t.Setenv("FAKE_SSH_FAIL", "")
 	l.Retry()
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }
 
 // A link to a machine it cannot reach tries again, less and less often,
@@ -507,12 +511,7 @@ func TestLinkRemoteCommand(t *testing.T) {
 	if m.runs() != 2 || !slices.Contains(l.Options(), "RemoteCommand=none") {
 		t.Errorf("%d runs of ssh, options %q", m.runs(), l.Options())
 	}
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }
 
 // A link that stalls as it sends the server is given up and tried again, and
@@ -552,12 +551,7 @@ func TestLinkStalls(t *testing.T) {
 	t.Setenv("FAKE_SSH_STALL", "")
 	l.Reconnect()
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 	l.Close()
 
 	t.Setenv("FAKE_SSH_STALL", "1")

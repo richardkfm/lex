@@ -97,8 +97,8 @@ func TestLinkAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		c.Shutdown()
 		c.Close()
+		shutdown(t, l)
 	}()
 
 	// The link drops: the link tries again by itself, and stops.
@@ -153,12 +153,7 @@ func TestLinkAsksOnlyWhenAllowed(t *testing.T) {
 	l.Login()
 	l.Answer(sts.waitQuestion(t).ID, "hunter2")
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }
 
 // ssh asks again after a wrong password, and so does Lex: it does not give
@@ -186,10 +181,5 @@ func TestWrongPassword(t *testing.T) {
 	}
 	l.Answer(q.ID, "hunter2")
 	sts.waitFor(t, Online)
-	c, err := rex.ConnectWith(rex.Options{Dial: l.Dial})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.Shutdown()
-	c.Close()
+	shutdown(t, l)
 }

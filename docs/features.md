@@ -206,8 +206,8 @@ IDs from it, and never runs a command that a program sent.
 The [README](../README.md#shortcuts) lists them.
 
 Ctrl+wheel zooms one pane for a while: changing the text size with
-Ctrl+= Ctrl+- Ctrl+0, or any setting, sets every pane back to the
-settings' size.
+Ctrl+= Ctrl+- Ctrl+0, or another setting the terminals show, sets every
+pane back to the settings' size.
 
 Close Tab, Equalize Panes and Quit and End All Sessions are in the command
 palette. Control and a letter are the terminal's (Ctrl+C, Ctrl+D,
